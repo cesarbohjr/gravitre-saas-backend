@@ -1,6 +1,6 @@
 """What a Play needs to run, taken from the business briefing that offered it.
 
-Only which briefing is meant, and which of the customers it lists, comes with the request. Everything else is read from the
+Only which briefing is meant, and which of the customers or orders it lists, comes with the request. Everything else is read from the
 saved briefing itself, so nobody can start the option with other values than the ones it was offered with. Every run of
 such a Play, whatever starts it, goes through ``refuse_without_briefing``.
 """
@@ -10,21 +10,22 @@ import logging
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from html import escape
-from typing import Any
+from typing import Any, Callable
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 
 from app.services.business_assessment import WINDOW_DAYS, money, without_removed_apps
 from app.services.business_assessment_reads import NO_CENTS, apps_in_use, moment
-from app.services.renewals import FOLLOW_UP, FOLLOW_UP_PLAY
+from app.services.late_deliveries import PLAN_PLAY
+from app.services.renewals import FOLLOW_UP_PLAY, NO_CHANGE
 
 logger = logging.getLogger(__name__)
 MOVE_BUDGET = "marketing_to_sales_move_budget"
 MAX_AGE = timedelta(days=7)
 # As long as the move's result is counted over (crm-campaign-opportunities in the growth pack).
 MEASURED_OVER = timedelta(days=28)
-_ACTIONS = {"googleads.campaigns.update_budget_split", "google_ads.campaigns.update_budget_split", "hubspot.tasks.create"}
+_ACTIONS = {"googleads.campaigns.update_budget_split", "google_ads.campaigns.update_budget_split", "hubspot.tasks.create", "odoo.deliveries.plan_earlier"}
 _WAITING = ("pending_approval", "awaiting_approval")
 # A day at least, so whoever gets the task has time for it.
 SOONEST, BEFOREHAND = timedelta(days=1), timedelta(days=7)
@@ -43,11 +44,11 @@ class AppsUnread(RuntimeError):
 
 
 def needs_briefing(play_key: str) -> bool:
-    return play_key in (MOVE_BUDGET, FOLLOW_UP_PLAY)
+    return play_key in (MOVE_BUDGET, FOLLOW_UP_PLAY, PLAN_PLAY)
 
 
 def start_id(org_id: str, briefing_id: Any, play_key: str, item: str | None = None) -> str:
-    """One briefing starts its option once, however often or from wherever it's asked. With customers to choose from, once for each."""
+    """One briefing starts its option once, however often or from wherever it's asked. With customers or orders to choose from, once for each."""
     return str(uuid5(NAMESPACE_URL, f"gravitre:briefing-option:{org_id}:{briefing_id}:{play_key}{':' + item if item else ''}"))
 
 
@@ -80,7 +81,7 @@ def refuse_without_briefing(client: Any, org_id: str, workflow_id: str, definiti
 
 def briefing_run_inputs(client: Any, org_id: str, briefing_id: str | None, play_key: str, *, item: str | None = None, now: datetime | None = None) -> dict[str, Any]:
     """The option's own values as run inputs. Only the newest finished briefing counts, and only while it's fresh.
-    ``item`` is the plan, of those the briefing lists, that the option is meant for."""
+    ``item`` is the plan or order, of those the briefing lists, that the option is meant for."""
     if not briefing_id:
         raise BriefingOptionUnavailable("Start this from the business briefing that suggests it.")
     from app.services.recommendation_heuristics_service import load_connected_connectors
@@ -105,9 +106,16 @@ def briefing_run_inputs(client: Any, org_id: str, briefing_id: str | None, play_
         found = next((d for d in _to_follow_up(briefing) if d["plans"][0]["id"] == item), None)
         if found is None:
             raise BriefingOptionUnavailable(_STALE)
-        if why := _why_not_follow_up(client, org_id, _follow_ups(client, org_id), found, now):
+        if why := _why_not_follow_up(client, org_id, _runs_of(client, org_id, play_key), found, now):
             raise BriefingOptionUnavailable(why)
         return _follow_up_inputs(found, made, now)
+    if play_key == PLAN_PLAY:
+        order = next((d for d in _to_bring_forward(briefing) if _order_item(d) == item), None)
+        if order is None:
+            raise BriefingOptionUnavailable(_STALE)
+        if why := _why_not_bring_forward(client, org_id, _runs_of(client, org_id, play_key), order, now):
+            raise BriefingOptionUnavailable(why)
+        return _plan_inputs(order)
     option = next((o for o in block.get("options") or [] if o.get("play_key") == play_key and o.get("kind") == block.get("first")), None)
     if option is None or not option.get("moves"):
         raise BriefingOptionUnavailable(_STALE)
@@ -122,13 +130,25 @@ def briefing_run_inputs(client: Any, org_id: str, briefing_id: str | None, play_
 
 
 def _to_follow_up(briefing: dict[str, Any]) -> list[dict[str, Any]]:
-    """Customers the briefing says need a look, soonest first, when that is what it puts first. Only those with one plan
+    """Customers the briefing says need a look, soonest first, unless it puts doing nothing first. Something
+    else put first that can't be started from here doesn't take this away. Only those with one plan
     due and one company in the CRM that someone looks after: for the others nobody can be given the task, or its result counted."""
     block = briefing.get("renewals") or {}
     option = next((o for o in block.get("options") or [] if o.get("play_key") == FOLLOW_UP_PLAY), None)
-    if option is None or option.get("advice_only") or block.get("first") != FOLLOW_UP:
+    if option is None or option.get("advice_only") or block.get("first") in (None, NO_CHANGE):
         return []
     return [d for d in block.get("due") or [] if d.get("reasons") and len(d.get("plans") or []) == 1 and (d.get("company") or {}).get("owner")]
+
+
+def _order_item(order: dict[str, Any]) -> str:
+    return f"{order['connector']}:{order['id']}"  # Two order systems can use the same number.
+
+
+def _to_bring_forward(briefing: dict[str, Any]) -> list[dict[str, Any]]:
+    """Orders that have all their goods and are only planned too late, soonest first, unless the briefing puts doing nothing first."""
+    block = briefing.get("deliveries") or {}
+    option = next((o for o in block.get("options") or [] if o.get("play_key") == PLAN_PLAY), None)
+    return [] if option is None or option.get("advice_only") or block.get("first") in (None, NO_CHANGE) else [d for d in block.get("due") or [] if d.get("bring")]
 
 
 def _changed_nothing(client: Any, org_id: str, run: dict[str, Any]) -> bool:
@@ -147,8 +167,8 @@ def _changed_nothing(client: Any, org_id: str, run: dict[str, Any]) -> bool:
     return not steps or (bool(asked) and not any(s["step_index"] > min(asked) and (s.get("status") == "completed" or step_unconfirmed(s)) for s in steps))
 
 
-def _follow_ups(client: Any, org_id: str) -> list[dict[str, Any]]:
-    return (client.table("workflow_runs").select("id,status,parameters").eq("org_id", org_id).eq("parameters->play->>key", FOLLOW_UP_PLAY)
+def _runs_of(client: Any, org_id: str, play_key: str) -> list[dict[str, Any]]:
+    return (client.table("workflow_runs").select("id,status,parameters").eq("org_id", org_id).eq("parameters->play->>key", play_key)
             .order("created_at", desc=True).limit(500).execute().data or [])
 
 
@@ -157,14 +177,32 @@ def _why_not_follow_up(client: Any, org_id: str, runs: list[dict[str, Any]], cus
     due = moment(plan["due"])
     if due is None or due < now + SOONEST:
         return f"{customer['name']} is due too soon for a follow-up. Contact them directly."
-    # Asked for from an earlier briefing counts too: a second task for the same renewal helps nobody.
+    return _already(client, org_id, runs, {"SUBSCRIPTION_ID": plan["id"], "RENEWAL_DUE": plan["due"]}, f"A follow-up with {customer['name']}", "Another follow-up", f"One with {customer['name']}")
+
+
+def _already(client: Any, org_id: str, runs: list[dict[str, Any]], same: dict[str, Any], this: str, another: str, one: str) -> str | None:
+    """Asked for from an earlier briefing counts too: the same once more helps nobody."""
     for run in runs:
         asked = run.get("parameters") or {}
-        if (asked.get("SUBSCRIPTION_ID"), asked.get("RENEWAL_DUE")) == (plan["id"], plan["due"]) and not _changed_nothing(client, org_id, run):
-            return f"A follow-up with {customer['name']} {'is already waiting for approval' if run.get('status') in _WAITING else 'was already asked for'}."
+        if all(asked.get(k) == v for k, v in same.items()) and not _changed_nothing(client, org_id, run):
+            return f"{this} {'is already waiting for approval' if run.get('status') in _WAITING else 'was already asked for'}."
     if under_way := next((r for r in runs if r.get("status") in ("pending_approval", "running")), None):  # Its workflow takes no other until then.
-        return f"Another follow-up {'is waiting for approval' if under_way['status'] == 'pending_approval' else 'has not finished yet'}. One with {customer['name']} can be asked for after it."
+        return f"{another} {'is waiting for approval' if under_way['status'] == 'pending_approval' else 'has not finished yet'}. {one} can be asked for after it."
     return None
+
+
+def _why_not_bring_forward(client: Any, org_id: str, runs: list[dict[str, Any]], order: dict[str, Any], now: datetime) -> str | None:
+    due = moment(order["due"])
+    if due is None or due < now + SOONEST:
+        return f"Order {order['name']} is due too soon to plan it again from here. Look at it in your order system."
+    return _already(client, org_id, runs, {"ORDER_ID": order["id"], "PROMISED_AT": order["due"], "ORDER_CONNECTION": order["connector"]},
+                    f"An earlier date for order {order['name']}", "Another order's earlier date", f"One for {order['name']}")
+
+
+def _plan_inputs(order: dict[str, Any]) -> dict[str, Any]:
+    bring = order["bring"]
+    return {"ORDER_ID": order["id"], "DELIVERY_ID": bring["delivery"], "ORDER_CONNECTION": order["connector"], "PROMISED_AT": order["due"], "PLANNED_AT": bring["planned"],
+            "PLAN_FOR": order["due"], "GOODS": bring["goods"], "ORDERED": bring["ordered"]}
 
 
 def _follow_up_inputs(customer: dict[str, Any], made: datetime, now: datetime) -> dict[str, Any]:
@@ -184,7 +222,7 @@ def with_ways_to_start(client: Any, org_id: str, briefing: dict[str, Any]) -> di
     it can be installed from, or why not now. Left out when there is neither, and when it can't be told: the goal is still there."""
     out = []
     for r in briefing.get("recommendations") or []:
-        ask = _way_to_move if (r.get("goal") or {}).get("play") == MOVE_BUDGET else _way_to_follow_up if str(r.get("id")).endswith(":renewals_at_risk") else None
+        ask = _way_to_move if (r.get("goal") or {}).get("play") == MOVE_BUDGET else _way_to_follow_up if str(r.get("id")).endswith(":renewals_at_risk") else _way_to_bring_forward if str(r.get("id")).endswith(":orders_at_risk") else None
         try:
             start = ask(client, org_id, briefing) if ask else None
         except Exception:  # noqa: BLE001 - a briefing is shown whether or not this is known
@@ -208,21 +246,30 @@ def _not_ready(client: Any, org_id: str, play_key: str, slug: str, briefing: dic
 
 
 def _way_to_follow_up(client: Any, org_id: str, briefing: dict[str, Any]) -> dict[str, str] | None:
-    """One customer at a time: the first who can be followed up and wasn't yet."""
-    customers, now = _to_follow_up(briefing), datetime.now(UTC)
-    if not customers:
+    return _first_way(client, org_id, briefing, FOLLOW_UP_PLAY, f"customer-success-play-{FOLLOW_UP_PLAY}", [(c["plans"][0]["id"], c["name"], c) for c in _to_follow_up(briefing)], _why_not_follow_up,
+                      "A follow-up was already asked for, or is too late, for each of these customers that has an owner in HubSpot.")
+
+
+def _way_to_bring_forward(client: Any, org_id: str, briefing: dict[str, Any]) -> dict[str, str] | None:
+    return _first_way(client, org_id, briefing, PLAN_PLAY, f"customer-success-play-{PLAN_PLAY}", [(_order_item(o), o["name"], o) for o in _to_bring_forward(briefing)], _why_not_bring_forward,
+                      "An earlier date was already asked for, or is too late, for each of these orders that has all its goods.")
+
+
+def _first_way(client: Any, org_id: str, briefing: dict[str, Any], play_key: str, slug: str, each: list[tuple[str, str, dict[str, Any]]], why_not: Callable[..., str | None], none_left: str) -> dict[str, str] | None:
+    """One at a time: the first that can be asked for and wasn't yet."""
+    if not each:
         return None
-    no, instead = _not_ready(client, org_id, FOLLOW_UP_PLAY, f"customer-success-play-{FOLLOW_UP_PLAY}", briefing, now)
+    now = datetime.now(UTC)
+    no, instead = _not_ready(client, org_id, play_key, slug, briefing, now)
     if no:
         return instead
-    why, runs = None, _follow_ups(client, org_id)
-    for customer in customers:
-        item = customer["plans"][0]["id"]
-        told = _why_not_follow_up(client, org_id, runs, customer, now) or (ALREADY_STARTED if started_from(client, org_id, briefing.get("sweep_id"), FOLLOW_UP_PLAY, item) else None)
+    why, runs = None, _runs_of(client, org_id, play_key)
+    for item, name, one in each:
+        told = why_not(client, org_id, runs, one, now) or (ALREADY_STARTED if started_from(client, org_id, briefing.get("sweep_id"), play_key, item) else None)
         if told is None:
-            return {"play": FOLLOW_UP_PLAY, "item": item, "about": customer["name"]}
+            return {"play": play_key, "item": item, "about": name}
         why = told if why is None or "can be asked for after it" in told else why  # That one says when the next can be.
-    return {"waiting": why if len(customers) == 1 or "after it" in str(why) else "A follow-up was already asked for, or is too late, for each of these customers that has an owner in HubSpot."}  # type: ignore[dict-item]
+    return {"waiting": why if len(each) == 1 or "after it" in str(why) else none_left}  # type: ignore[dict-item]
 
 
 def _way_to_move(client: Any, org_id: str, briefing: dict[str, Any]) -> dict[str, str] | None:

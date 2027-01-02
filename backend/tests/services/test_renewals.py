@@ -112,6 +112,13 @@ def test_the_choices_are_named_and_need_their_apps(monkeypatch):
     assert [(m["name"], m["state"]) for m in told["models"]] == [("churn_risk_scorer", "skipped"), ("recommendation_ranker", "skipped")]
 
 
+def test_writing_to_them_is_not_about_a_payment_nobody_owes_and_says_who_can_send_it(monkeypatch):
+    def why(**more): return found(look(monkeypatch, [plan(1, 5, cancel_at_period_end=True)], ranker=Ranker("outreach"), **more)[1])["stripe:renewals_at_risk"]["why"]
+
+    assert why().startswith("You could write to them. ") and "payment" not in why() and "can't write to them" not in why()
+    assert "No app that could send it is connected, so Gravitre can't write to them for you." in why(connected={"stripe"})
+
+
 def test_checked_results_can_change_what_comes_first(monkeypatch):
     told, brief = look(monkeypatch, [plan(1, 5)], [bill(1, "cus_1", -4)], ranker=Ranker("no_change"))
     assert told["first"] == "no_change" and told["goal"] is None and told["models"][1] == {"name": "recommendation_ranker", "state": "used", "changed": True, "why": "Results of earlier choices here, checked at their source, had a say."}

@@ -470,6 +470,50 @@ ACTION_PARAMETERS: dict[str, dict[str, Any]] = {    "hubspot.contacts.get": {
         "properties": {"task_id": {"type": "string"}, "connector_id": _CONNECTOR_ID},
         "required": ["task_id"],
     },
+    "odoo.deliveries.check_plan": {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string", "description": "Odoo sales order."},
+            "delivery_id": {"type": "string", "description": "The one delivery that is planned too late."},
+            "promised_at": {"type": "string", "description": "The date promised for the order, as an ISO 8601 UTC time."},
+            "planned_at": {"type": "string", "description": "When the delivery is planned now. The change is refused if it has moved."},
+            "plan_for": {"type": "string", "description": "When to plan it for: ahead, and no later than the promised date."},
+            "goods": {"type": "string", "description": "What is in it, as it was suggested. The change is refused if that has changed."},
+            "ordered": {"type": "string", "description": "How much the whole order asks for, as it was suggested. The change is refused if that has changed."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["order_id", "delivery_id", "promised_at", "planned_at", "plan_for", "goods", "ordered"],
+    },
+    "odoo.deliveries.plan_earlier": {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string", "description": "Odoo sales order."},
+            "delivery_id": {"type": "string", "description": "The one delivery that is planned too late."},
+            "promised_at": {"type": "string", "description": "The date promised for the order, as an ISO 8601 UTC time."},
+            "planned_at": {"type": "string", "description": "When the delivery is planned now. The change is refused if it has moved."},
+            "plan_for": {"type": "string", "description": "When to plan it for: ahead, and no later than the promised date."},
+            "goods": {"type": "string", "description": "What is in it, as it was suggested. The change is refused if that has changed."},
+            "ordered": {"type": "string", "description": "How much the whole order asks for, as it was suggested. The change is refused if that has changed."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["order_id", "delivery_id", "promised_at", "planned_at", "plan_for", "goods", "ordered"],
+    },
+    "odoo.deliveries.get": {
+        "type": "object",
+        "properties": {"delivery_id": {"type": "string"}, "connector_id": _CONNECTOR_ID},
+        "required": ["delivery_id"],
+    },
+    "odoo.sales.orders.sent_in_time": {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string"},
+            "due_at": {"type": "string", "description": "The date first promised, as an ISO 8601 UTC time."},
+            "ordered": {"type": "string", "description": "How much was ordered then. With less ordered now, it can't be told."},
+            "changed_at": {"type": "string", "description": "When its delivery was planned earlier. After that date, the result isn't counted for that."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["order_id", "due_at"],
+    },
     "stripe.subscriptions.renewal": {
         "type": "object",
         "properties": {

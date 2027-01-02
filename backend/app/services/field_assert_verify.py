@@ -152,6 +152,32 @@ def read_made_task(ctx: Any, args: dict[str, Any] | None, task_id: str) -> tuple
     return read, [*compared, {"field": "company_id", "sealed": str(sent.get("company_id")), "observed": ",".join(about) or None, "match": str(sent.get("company_id")) in about}]
 
 
+PLANNED_DELIVERY = "odoo.deliveries.plan_earlier"
+
+
+def read_planned_delivery(ctx: Any, args: dict[str, Any] | None, delivery_id: str) -> tuple[str, list[dict[str, Any]]]:
+    """The delivery that was named, read back: it must be marked urgent and planned for the date asked. Like ``read_made_task``."""
+    from app.services.business_assessment import moment
+    from app.services.sealed_read_execution import invoke_compiled_read
+
+    sent, read, held = args or {}, "odoo.deliveries.get", None
+    for wait in (*_SETTLE_BACKOFF_S, None):
+        out = invoke_compiled_read(ctx, read, {"delivery_id": delivery_id, "connector_id": ctx.connector_id})
+        held = out.data.get("delivery") if out.success and isinstance(out.data, dict) else None
+        if held or wait is None:
+            break
+        time.sleep(wait)
+    if not isinstance(held, dict) or str(held.get("id")) != delivery_id or str(sent.get("delivery_id")) != delivery_id:
+        return read, []
+    planned, asked = moment(held.get("scheduled_date") or None), moment(sent.get("plan_for"))
+    return read, [{"field": "plan_for", "sealed": str(sent.get("plan_for")), "observed": planned.isoformat() if planned else None, "match": asked is not None and planned == asked.replace(microsecond=0)},
+                  {"field": "urgent", "sealed": "1", "observed": str(held.get("priority")), "match": str(held.get("priority")) == "1"}]
+
+
+# What a change gives back to find it again by, and how it is then read.
+READ_BY_ITS_ID = {MADE_TASK: ("task_id", read_made_task, "created"), PLANNED_DELIVERY: ("delivery_id", read_planned_delivery, "updated")}
+
+
 def verify_field_assert(
     *,
     invoke_action: str,

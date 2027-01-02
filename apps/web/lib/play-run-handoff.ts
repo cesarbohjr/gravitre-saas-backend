@@ -4,6 +4,7 @@ import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 /** Plays whose values come from the business briefing that suggested them, so they start only from there. */
 const FROM_BRIEFING: Record<string, string> = {
   marketing_to_sales_move_budget: "The amount and campaigns are those of your latest briefing.",
+  deliveries_plan_earlier: "The order, its delivery and the date are those of your latest briefing.",
   renewals_follow_up: "The customer, the date and the text of the task are those of your latest briefing.",
 }
 export const startsFromBriefing = (playKey: string): boolean => playKey in FROM_BRIEFING

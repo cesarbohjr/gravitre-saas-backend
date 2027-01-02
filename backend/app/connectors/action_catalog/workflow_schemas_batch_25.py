@@ -10,6 +10,7 @@ BATCH_25_ACTION_KEYS: tuple[str, ...] = (
     "hubspot.contacts.update",
     "hubspot.notes.create",
     "hubspot.tasks.create",
+    "odoo.deliveries.plan_earlier",
     "jira.issues.create",
     "jira.issues.update",
     "jira.issues.comment",
@@ -76,6 +77,18 @@ WORKFLOW_SCHEMAS_BATCH_25: dict[str, ActionWorkflowSchema] = {
         required_fields=(
             _req("contact id", "contact_id"),
             _req("update properties", "properties", validator="hubspot_properties_payload"),
+        ),
+    ),
+    "odoo.deliveries.plan_earlier": ActionWorkflowSchema(
+        intent_label="Plan an Odoo delivery for its promised date",
+        required_fields=(
+            _req("order id", "order_id", sensitive=True),
+            _req("delivery id", "delivery_id", sensitive=True),
+            _req("promised date", "promised_at"),
+            _req("date it is planned for now", "planned_at"),
+            _req("date to plan it for", "plan_for"),
+            _req("what is in it", "goods"),
+            _req("how much the order asks for", "ordered"),
         ),
     ),
     "hubspot.tasks.create": ActionWorkflowSchema(

@@ -316,8 +316,8 @@ def _simulate_play_write(store: Any, play_key: str, recipe: Any, record_id: str,
 
     action = recipe.match_actions[0]
     # Where the record is known from the run's earlier read and not from its write, that read comes first.
-    read = [{"success": True, "invoke_action": recipe.read_action, "evidence_connector_id": "fixture",
-             "measured_by": {path.removeprefix("measured_by."): record_id for path in (*recipe.record_tokens.values(), *recipe.record_id_fields)}}] if recipe.record_from_evidence else []
+    named = {path.removeprefix("measured_by."): record_id for path in (*recipe.record_tokens.values(), *recipe.record_id_fields) if path.startswith("measured_by.")}
+    read = [{"success": True, "invoke_action": recipe.read_action, "evidence_connector_id": "fixture", "measured_by": named}] if recipe.record_from_evidence else []
     run_id = str(uuid4())
     store.table("workflow_runs").insert(
         {"id": run_id, "org_id": _CERT_ORG, "parameters": {"play": {"key": play_key, "version": "1", "run_id": f"cert-{run_no}"}}}
@@ -331,7 +331,8 @@ def _simulate_play_write(store: Any, play_key: str, recipe: Any, record_id: str,
         metadata={
             "connector_output_refs": [
                 *read,
-                {"success": True, "invoke_action": action, "entity_id": record_id, "id": record_id, "params_ids": {"id": record_id}}
+                {"success": True, "invoke_action": action, "entity_id": record_id, "id": record_id, "params_ids": {"id": record_id},
+                 **({"measured_by": named} if named and not recipe.record_from_evidence else {})}
             ]
         },
     )

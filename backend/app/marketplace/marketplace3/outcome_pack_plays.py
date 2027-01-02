@@ -16,8 +16,8 @@ from copy import deepcopy
 from typing import Any
 
 PENDING_RELEASE_PACKS = ("growth-pipeline", "sales-pipeline")
-# Single Plays of a pack whose others aren't listed on their own.
-PENDING_RELEASE_PLAYS = {"customer-success": ("renewals_follow_up",)}
+# Single Plays of a pack whose others aren't listed on their own, each with the department it's listed under.
+PENDING_RELEASE_PLAYS = {"customer-success": {"renewals_follow_up": "Customer Success", "deliveries_plan_earlier": "Operations"}}
 
 
 def is_pending_release_play(slug: str) -> bool:
@@ -26,10 +26,11 @@ def is_pending_release_play(slug: str) -> bool:
             or any(slug == f"{pack_id}-play-{key}" for pack_id, keys in PENDING_RELEASE_PLAYS.items() for key in keys))
 
 
-def _needs(play: dict[str, Any], listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The pack's apps, for one Play: what it can't work without is required, and another Play's optional app isn't named."""
+def _needs(play: dict[str, Any], listed: list[dict[str, Any]], *, single: bool) -> list[dict[str, Any]]:
+    """The pack's apps, for one Play: what it can't work without is required, and another Play's optional app isn't named.
+    A Play listed by itself needs only its own."""
     alone = {group[0] for group in play.get("required_connector_groups") or [] if len(group) == 1}
-    return [{**app, "required": True} for app in deepcopy(listed) if app["required"] or app["connectorType"] in alone]
+    return [{**app, "required": True} for app in deepcopy(listed) if (app["required"] and not single) or app["connectorType"] in alone]
 
 
 def outcome_pack_play_assets() -> list[Any]:
@@ -42,7 +43,8 @@ def outcome_pack_play_assets() -> list[Any]:
         pack = registry.get_pack(pack_id)
         listing = pack.marketplace
         for play in pack.raw_config["plays"]:
-            if play["key"] not in PENDING_RELEASE_PLAYS.get(pack_id, (play["key"],)):
+            single = PENDING_RELEASE_PLAYS.get(pack_id)
+            if single is not None and play["key"] not in single:
                 continue
             assets.append(CatalogAsset(
                 slug=f"{pack_id}-play-{play['key']}",
@@ -50,10 +52,10 @@ def outcome_pack_play_assets() -> list[Any]:
                 description=str(play["description"]),
                 asset_type="play",
                 category="play",
-                department=str(listing["department_label"]),
+                department=str((single or {}).get(play["key"]) or listing["department_label"]),
                 tags=[*[t for t in listing["tags"] if t != "outcome-pack"], "play", "marketplace-3"],
                 config=deepcopy(play),
-                required_connectors=_needs(play, listing["required_connectors"]),
+                required_connectors=_needs(play, listing["required_connectors"], single=single is not None),
                 business_outcome=str(play["outcome_events"][0]),
                 use_case=str(play["description"]),
             ))

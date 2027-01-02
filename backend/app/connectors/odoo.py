@@ -180,22 +180,23 @@ def list_promised_orders(
     uid: int,
     api_key: str,
     *,
-    promised_from: str,
-    promised_to: str,
+    promised_from: str | None = None,
+    promised_to: str | None = None,
+    order_id: int | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Orders with a promised date in the window, each with how much of it was delivered, and its deliveries with what is in them. Reads only."""
+    """Orders with a promised date in the window, or the one named, each with how much of it was delivered, and its deliveries with what is in them. Reads only."""
 
     def read(model: str, domain: list[Any], fields: list[str], **more: Any) -> list[dict[str, Any]]:
         return execute_kw(base_url, database, uid, api_key, model, "search_read", [domain], {"fields": fields, "order": "id", **more}) or []
 
     orders = read(
-        "sale.order", [["state", "in", ["sale", "done", "cancel"]], ["commitment_date", ">=", promised_from], ["commitment_date", "<=", promised_to]],
+        "sale.order", [["state", "in", ["sale", "done", "cancel"]], *([["id", "=", order_id]] if order_id is not None else [["commitment_date", ">=", promised_from], ["commitment_date", "<=", promised_to]])],
         ["id", "name", "partner_id", "amount_total", "currency_id", "state", "date_order", "commitment_date", "picking_ids"], limit=limit, offset=offset,
     )
     lines = read(
-        "sale.order.line", [["order_id", "in", [o["id"] for o in orders]], ["qty_delivered_method", "=", "stock_move"]], ["id", "order_id", "product_uom_qty", "qty_delivered"]
+        "sale.order.line", [["order_id", "in", [o["id"] for o in orders]], ["qty_delivered_method", "=", "stock_move"]], ["id", "order_id", "product_id", "product_uom_qty", "qty_delivered"]
     ) if orders else []
     ids = sorted({i for o in orders for i in o.get("picking_ids") or []})
     deliveries = read(
@@ -215,6 +216,16 @@ def list_promised_orders(
         "orders": [{**o, "goods": goods.get(o["id"], []), "deliveries": [known[i] for i in dict.fromkeys(o.get("picking_ids") or []) if i in known]} for o in orders],
         "next_offset": offset + len(orders) if len(orders) >= limit else None,
     }
+
+
+def get_delivery(base_url: str, database: str, uid: int, api_key: str, delivery_id: int) -> dict[str, Any]:
+    return _read_record(base_url, database, uid, api_key, "stock.picking", delivery_id, fields=["id", "name", "state", "scheduled_date", "priority"])
+
+
+def plan_delivery(base_url: str, database: str, uid: int, api_key: str, delivery_id: int, *, planned: str) -> None:
+    """Plans one delivery for a date and marks it urgent, in one change. Odoo refuses it for one that is done or cancelled."""
+    if execute_kw(base_url, database, uid, api_key, "stock.picking", "write", [[delivery_id], {"scheduled_date": planned, "priority": "1"}]) is not True:
+        raise OdooAPIError(f"Odoo didn't say that delivery {delivery_id} was changed")
 
 
 def list_products(

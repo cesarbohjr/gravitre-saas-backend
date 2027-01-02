@@ -19,12 +19,12 @@ def test_catalog_asset_counts():
     # 8 original packs + AI Search + Finance + HR Talent + Platform Health
     assert by_type.get("intelligence_pack", 0) == 12
     # Marketplace 3.0: 8 service-desk Plays, 14 Growth/Sales Plays and the renewal follow-up.
-    assert by_type.get("play", 0) == 23
+    assert by_type.get("play", 0) == 24
     assert by_type.get("capability_package", 0) == 1
     assert by_type.get("dataset_pack", 0) == 1
     assert by_type.get("dashboard_pack", 0) == 1
     assert by_type.get("outcome_pack", 0) == 1
-    assert len(assets) == 165
+    assert len(assets) == 166
 
 
 # Formerly deferred Slice A binding failures — remediated (Part 2 finish).

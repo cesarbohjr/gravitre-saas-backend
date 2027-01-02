@@ -4664,6 +4664,34 @@
       "style": "rest",
       "vendor_validated": false
     },
+    "odoo.sales.orders.sent_in_time": {
+      "api_reference": "POST /jsonrpc (execute_kw)",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/odoo.py:177",
+      "style": "rest",
+      "vendor_validated": false
+    },
+    "odoo.deliveries.check_plan": {
+      "api_reference": "POST /jsonrpc (execute_kw)",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/odoo.py:177",
+      "style": "rest",
+      "vendor_validated": false
+    },
+    "odoo.deliveries.get": {
+      "api_reference": "POST /jsonrpc (execute_kw)",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/odoo.py:221",
+      "style": "rest",
+      "vendor_validated": false
+    },
+    "odoo.deliveries.plan_earlier": {
+      "api_reference": "POST /jsonrpc (execute_kw)",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/odoo.py:225",
+      "style": "rest",
+      "vendor_validated": false
+    },
     "outlook.batch.send": {
       "api_reference": "POST /$batch",
       "provenance": "dedicated",

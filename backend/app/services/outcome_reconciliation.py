@@ -173,6 +173,14 @@ def reconcile_uncertain_write(
             done = all(one["match"] for one in compared)
             return ReconciliationResult("applied" if done else "unknown", "requested_values_present" if done else "record_field_mismatch_not_authoritative",
                                         moved, read, {"verified": done, "read_action": read, "resource_id": moved, "compared": compared})
+        from app.services.field_assert_verify import PLANNED_DELIVERY, read_planned_delivery
+
+        if action == PLANNED_DELIVERY:
+            named = str(flat.get("delivery_id") or "")
+            read, compared = read_planned_delivery(ctx, args, named)
+            done = bool(compared) and all(one["match"] for one in compared)
+            return ReconciliationResult("applied" if done else "unknown", "requested_values_present" if done else "record_field_mismatch_not_authoritative",
+                                        named, read, {"verified": done, "read_action": read, "resource_id": named, "compared": compared})
         # The record's own name for its ID first: Salesforce's lead_id, account_id and opportunity_id aren't among the shared ones.
         from app.services.entity_get_verify import id_param_candidates
 

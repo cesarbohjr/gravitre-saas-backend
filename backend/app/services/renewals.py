@@ -17,6 +17,8 @@ OLD_TICKET_DAYS = 7
 SETTLED_DAYS = 3  # After a renewal date, for the payment to be taken or to fail.
 DEFINITION = {
     "version": 1, "unit": "customers", "due_within_days": DUE_DAYS,
+    "share": "Customers who renewed, of all that were due. Those pending and those that couldn't be told stay in the count.",
+    "source": "Billing alone: each plan's state and period, and its invoices. Support tickets only say who needs a look. As of when it was read for the briefing.",
     "due": "Customers in billing with a paid plan whose current period ends in this window. A customer with several plans counts once. A free trial isn't a renewal.",
     "renewed": "Every plan that was due is active, its new period began on or after the date it was due, and no invoice since for it, or that names no plan, is open or written off. One paid by invoice needs a paid invoice of its own.",
     "ended": "A plan that was due has been cancelled or stopped since, and no other plan of the customer began within a week of it.",

@@ -16,6 +16,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import __main__ as j
@@ -229,6 +230,7 @@ def events(stack) -> None:
     briefing(case, result)
     moved_budget(result, stack.env)
     followed_up_renewal(result, stack.env)
+    brought_forward(result, stack.env)
     renewals(result)
     who_did_what(case, result)
 
@@ -1295,7 +1297,7 @@ def renewals(result: dict) -> None:
         """Number, promised in days, its delivery's state, when it left, what is in it, and how many."""
         when = lambda days: days if days is False else datetime.fromtimestamp(at(days), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
         return {"sale.order": [{"id": n, "name": f"S{n}", "partner_id": [n, f"Customer {n}"], "amount_total": 100, "currency_id": [1, "USD"], "state": "sale", "date_order": when(-50), "commitment_date": when(promised), "picking_ids": [n]} for n, promised, *_ in each],
-                "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_uom_qty": many, "qty_delivered": many if state == "done" else 0, "qty_delivered_method": "stock_move"} for n, _, state, _, many in each],
+                "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_id": [1, "Desk"], "product_uom_qty": many, "qty_delivered": many if state == "done" else 0, "qty_delivered_method": "stock_move"} for n, _, state, _, many in each],
                 "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(promised), "date_done": when(sent), "location_id": [8, "Stock"], "picking_type_code": "outgoing"} for n, promised, state, sent, _ in each],
                 "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": many, "product_uom": [1, "Units"], "state": state} for n, _, state, _, many in each]}
 
@@ -1349,7 +1351,7 @@ def renewals(result: dict) -> None:
 
 def followed_up_renewal(result: dict, env: dict) -> None:
     """A briefing's follow-up with a customer, from the suggestion to the renewal: started for one customer, approved or refused, asked for in the CRM,
-    and counted by billing after the date. Only the days until then are skipped, by moving what the run recorded back."""
+    counted by billing after the date, and weighed in a later briefing once five are known. Only the days until then are skipped, by moving what the run recorded back."""
     owner, other, member = j.person("owner"), j.person("approver"), j.person("plain")
     org, play = str(uuid4()), "renewals_follow_up"
     put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic follow-ups', %s)", org, f"follow-{org[:8]}")
@@ -1403,8 +1405,21 @@ def followed_up_renewal(result: dict, env: dict) -> None:
                              "WHERE org_id=%s AND outcome_event='play_business_result' ORDER BY created_at", org)
     slug = f"customer-success-play-{play}"
     said(python(LIST_IT, slug), "LISTED")
-    sweep = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
-    j.until("the briefing", 90, lambda: j.rows("SELECT 1 FROM intelligence_overview_sweeps WHERE id=%s AND status IN ('completed', 'partial')", sweep), 0.3)
+
+    def briefed() -> tuple[str, dict]:
+        made = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
+        j.until("the briefing", 90, lambda: j.rows("SELECT 1 FROM intelligence_overview_sweeps WHERE id=%s AND status IN ('completed', 'partial')", made), 0.3)
+        return made, j.rows("SELECT results FROM intelligence_overview_sweeps WHERE id=%s", made)[0]["results"]["briefing"]["renewals"]
+
+    def two_weeks_pass(name: str, due: float) -> None:
+        """Asked for 14 days ago, and the date has gone by. Once for each: by its own record."""
+        day = datetime.fromtimestamp(at(due), timezone.utc)
+        put("""UPDATE intelligence_outcome_events SET created_at = created_at - interval '14 days', metadata = replace(replace(metadata::text, %s, %s), %s, %s)::jsonb
+               WHERE org_id=%s AND outcome_event='play_business_result' AND metadata::text LIKE %s""",
+            day.isoformat(), (day - timedelta(days=14)).isoformat(), f"sub_{name}:{day:%Y-%m-%d}", f"sub_{name}:{day - timedelta(days=14):%Y-%m-%d}", org, f"%sub_{name}:%")
+
+    assert j.call("PATCH", "/api/settings/workspace", owner, org=org, body={"privateOutcomeOptIn": True}).json()["workspace"]["privateOutcomeOptIn"] is True
+    sweep, _ = briefed()
     seen = result["followed_up_renewal"] = {"before_setup": offered()}
     kept = j.rows("SELECT results FROM intelligence_overview_sweeps WHERE id=%s", sweep)[0]["results"]
     seen["companies"] = {d["id"]: (d.get("company") or {}).get("owner") for d in kept["briefing"]["renewals"]["due"]}
@@ -1427,12 +1442,28 @@ def followed_up_renewal(result: dict, env: dict) -> None:
     seen["task"] = tasks()
     seen["recorded"] = j.until("the follow-up to be recorded", 60, results, 1)
     seen["too_early"] = [checked(), [r["state"] for r in results()]]
-    # Two weeks on: asked for 14 days ago, due 8 days ago, and the new period began that day.
-    day = (datetime.fromtimestamp(at(6), timezone.utc) - timedelta(days=14))
-    put("""UPDATE intelligence_outcome_events SET created_at = created_at - interval '14 days', metadata = replace(replace(metadata::text, %s, %s), %s, %s)::jsonb WHERE org_id=%s AND outcome_event='play_business_result'""",
-        (day + timedelta(days=14)).isoformat(), day.isoformat(), f"sub_aster:{day + timedelta(days=14):%Y-%m-%d}", f"sub_aster:{day:%Y-%m-%d}", org)
+    two_weeks_pass("aster", 6)  # Due 8 days ago, and the new period began that day.
     app([plan("aster", -8 + 365)])
     seen["checked"] = [checked(), results(), checked(), len(results())]
+    # Four more, whose customers then left. Another customer needs a look before and after that is known.
+    four = ("elm", "gorse", "hazel", "larch")
+    j.http.post(f"{j.STUB}/hubspot/_companies", json={"companies": [firm(n, name, str(50 + n)) for n, name in enumerate((*four, "rowan"), 11)]})
+    app([plan(name, 6, "past_due") for name in four] + [plan("maple", 12, cancel_at_period_end=True)])
+    sweep, _ = briefed()
+    seen["four"] = []
+    for name in four:
+        begun = start(f"sub_{name}").json()
+        seen["four"].append(decided(begun["workflowRuns"][0]["runId"], "approved")["ended"])
+    j.until("the four to be recorded", 60, lambda: len({r["run"] for r in results()}) == 5, 1)
+    for name in four:
+        two_weeks_pass(name, 6)
+    gone = [plan(name, -8, "canceled", ended_at=at(-8), canceled_at=at(-8)) for name in four]
+    app([*gone, plan("rowan", 7, "past_due"), plan("maple", 12, cancel_at_period_end=True)])
+    weighed = lambda told: {"first": told["first"], "options": told["options"], "ranker": next(m for m in told["models"] if m["name"] == "recommendation_ranker"), "said": told["text"], "way": offered()}  # noqa: E731
+    seen["before"] = weighed(briefed()[1])
+    seen["four_checked"] = [checked(), [r["state"] for r in results() if r["state"] != "ACTIONED"], checked()]
+    seen["learned"] = j.rows("SELECT outcome_event, count(*) AS n FROM intelligence_outcome_events WHERE org_id=%s AND task_type='play_business_result' GROUP BY 1 ORDER BY 1", org)
+    seen["after"] = weighed(briefed()[1])
     app([])
     told = next((w for w in seen["approved"]["shown"] or []), {"arguments": {}})["arguments"]
     (task,) = seen["task"] if len(seen["task"]) == 1 else ({"properties": {}, "associations": {"companies": {"results": [{"id": None}]}}},)
@@ -1448,6 +1479,127 @@ def followed_up_renewal(result: dict, env: dict) -> None:
     final = [r for r in seen["checked"][1] if r["state"] != "ACTIONED"]
     j.check("it_counts_when_billing_shows_the_renewal_and_once", seen["too_early"][1] == ["ACTIONED"] and [(r["run"], r["state"]) for r in final] == [(aster, "VERIFIED SUCCESS")]
             and final[0]["records"][0]["system"] == "stripe" and seen["checked"][2] == "0" and seen["checked"][3] == len(seen["checked"][1]), [seen["too_early"], seen["checked"]])
+    j.check("customers_who_left_count_against_it_and_each_result_is_learned_once", seen["four"] == ["completed"] * 4 and sorted(seen["four_checked"][1]) == ["VERIFIED FAILURE"] * 4 + ["VERIFIED SUCCESS"]
+            and seen["four_checked"][2] == "0" and sorted(r["n"] for r in seen["learned"]) == [1, 4], [seen["four"], seen["four_checked"], seen["learned"]])
+    j.check("checked_renewals_change_what_a_later_briefing_puts_first_and_it_says_so", seen["before"]["first"] == "follow_up" and seen["before"]["ranker"]["changed"] is False and seen["before"]["way"]["item"] == "sub_rowan"
+            and seen["after"]["first"] not in (None, "follow_up") and seen["after"]["ranker"]["changed"] is True and seen["after"]["options"] == seen["before"]["options"]
+            and "Earlier results here, checked in billing, had a say in what is put first." in seen["after"]["said"] and "play" not in (seen["after"]["way"] or {}), [seen["before"], seen["after"]])
+
+
+def brought_forward(result: dict, env: dict) -> None:
+    """A briefing's earlier date for one delivery, from the suggestion to the order leaving: started for one order, approved or refused, changed once in the order
+    system, refused when the order had changed, settled when the answer was lost, and counted by when the order left. Only the days until then are skipped."""
+    owner, other, member = j.person("owner"), j.person("approver"), j.person("plain")
+    org, link, play = str(uuid4()), str(uuid4()), "deliveries_plan_earlier"
+    put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic deliveries', %s)", org, f"deliver-{org[:8]}")
+    put("INSERT INTO environments (org_id, name, is_active) VALUES (%s, 'production', true)", org)
+    put("INSERT INTO org_billing (org_id, plan_code) VALUES (%s, 'command') ON CONFLICT (org_id) DO UPDATE SET plan_code='command'", org)
+    for who, role in ((owner, "owner"), (other, "admin"), (member, "member")):
+        put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, %s)", org, who["id"], role)
+    put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, 'odoo', 'odoo', 'inactive', 'production', %s)", link, org, json.dumps({"odoo_url": f"{j.STUB}/odoo", "database": "synthetic"}))
+    for key, value in (("username", "desk@example.test"), ("api_key", "synthetic")):
+        j.call("POST", f"/api/connectors/{link}/secrets", owner, org=org, body={"key_name": key, "value": value})
+    put("UPDATE connectors SET status='active' WHERE id=%s", link)
+    now = time.time()
+    day = lambda days: datetime.fromtimestamp(int(now + days * 86400), timezone.utc)  # noqa: E731
+    when = lambda days: days if days is False else day(days).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+
+    def orders(*each, **more) -> None:
+        """Number, promised in days, its delivery's state, when it's planned, and when it left."""
+        sent = lambda state: 2 if state == "done" else 0  # noqa: E731
+        j.http.post(f"{j.STUB}/_m2/business", json={"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": [], "invoices": []}, "down": [], "slow": 0, "written": [], **more, "odoo": {
+            "sale.order": [{"id": n, "name": f"S{n}", "partner_id": [n, f"Customer {n}"], "amount_total": 100, "currency_id": [1, "USD"], "state": "sale", "date_order": when(-50), "commitment_date": when(promised), "picking_ids": [n]} for n, promised, *_ in each],
+            "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_id": [1, "Desk"], "product_uom_qty": 2, "qty_delivered": sent(state), "qty_delivered_method": "stock_move"} for n, _, state, *_ in each],
+            "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(planned), "date_done": when(left), "location_id": [8, "Stock"], "picking_type_code": "outgoing", "priority": "0"} for n, _, state, planned, left in each],
+            "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": 2, "product_uom": [1, "Units"], "state": state} for n, _, state, *_ in each]}})
+
+    held = lambda: j.http.get(f"{j.STUB}/_m2/business").json()  # noqa: E731
+    python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731
+    said = lambda done, word: done.stdout.split(word)[1].strip() if word in done.stdout else j.until(f"{word}: {done.stderr[-1500:]}", 0, lambda: None)  # noqa: E731
+    checked = lambda: said(python(CHECK_RESULTS.replace("HUBSPOT\"", f"{j.STUB}/hubspot\"").replace("STRIPE\"", f"{j.STUB}/stripe\""), org), "CHECKED")  # noqa: E731
+    results = lambda: j.rows("SELECT workflow_run_id::text AS run, metadata->>'verification_state' AS state, metadata->'source_records' AS records FROM intelligence_outcome_events "  # noqa: E731
+                             "WHERE org_id=%s AND outcome_event='play_business_result' ORDER BY created_at", org)
+
+    def offered() -> dict | None:
+        briefing = j.call("GET", "/api/intelligence/overview", owner, org=org).json()["briefing"]
+        return next((r.get("start") for r in briefing["recommendations"] if r["id"] == "odoo:orders_at_risk"), None)
+
+    def briefed() -> tuple[str, dict]:
+        made = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
+        j.until("the briefing", 90, lambda: j.rows("SELECT 1 FROM intelligence_overview_sweeps WHERE id=%s AND status IN ('completed', 'partial')", made), 0.3)
+        return made, j.rows("SELECT results FROM intelligence_overview_sweeps WHERE id=%s", made)[0]["results"]["briefing"]["deliveries"]
+
+    def start(n: int | None, who: dict = owner, briefing: str | None = None):
+        return j.call("POST", f"/api/plays/{play}/runs", who, org=org, ok=None, body={"installationId": setup, "briefingId": briefing or sweep, **({"briefingItem": f"{link}:{n}"} if n else {})})
+
+    def decided(run: str, decision: str, meanwhile: Callable[[], None] = lambda: None) -> dict:
+        j.call("POST", f"/api/approvals/{run}/approve", other, org=org, body={})
+        shown = j.until("the approval step", 90, lambda: next((r["w"] for r in j.rows(
+            "SELECT status, parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s", run) if r["status"] in ("awaiting_approval", *ENDED)), None), 1)
+        meanwhile()
+        before = len(held().get("written", []))
+        j.call("POST", f"/api/workflows/runs/{run}/resume", other, org=org, body={"decision": decision})
+        ended = j.until("the run to end", 90, lambda: next((r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id=%s", run) if r["status"] in ENDED), None), 1)
+        return {"shown": shown, "sent": held().get("written", [])[before:], "ended": ended, "committed": j.rows("SELECT count(*) AS n FROM write_invoke_idempotency WHERE authority_run_id=%s AND dispatch_committed_at IS NOT NULL", run)[0]["n"], "steps": j.rows("SELECT step_id, status, error_code FROM workflow_steps WHERE run_id=%s ORDER BY step_index", run)}
+
+    slug = f"customer-success-play-{play}"
+    said(python(LIST_IT, slug), "LISTED")
+    first = [(1, 6, "assigned", 10, False), (2, 8, "assigned", 12, False), (3, 12, "assigned", 16, False), (4, 3, "confirmed", 3, False), (5, 14, "assigned", 18, False)]
+    orders(*first)
+    sweep, told = briefed()
+    seen = result["brought_forward"] = {"told": {d["id"]: [d["reasons"], "bring" in d] for d in told["due"]}, "first": told["first"], "before_setup": offered()}
+    j.call("POST", f"/api/marketplace/assets/{slug}/install", owner, org=org, body={})
+    setup = j.call("PUT", f"/api/plays/{play}/installation", owner, org=org, body={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"}).json()["installation"]["id"]
+    bound = j.call("GET", f"/api/plays/{play}/workflow-bindings", owner, org=org).json()["workflowBindings"][0]["workflowId"]
+    seen["first_offer"] = offered()
+    seen["refused_starts"] = [start(None).status_code, start(4).status_code, start(1, briefing=str(uuid4())).status_code, start(1, member).status_code,
+                              j.call("POST", "/api/workflows/execute", owner, org=org, ok=None, body={"workflow_id": bound, "parameters": {"ORDER_ID": "1"}}).status_code]
+    with ThreadPoolExecutor(2) as both:
+        pair = list(both.map(lambda _: start(1), range(2)))
+    one = next(r for r in pair if r.status_code == 200).json()["workflowRuns"][0]["runId"]
+    seen["asked_twice"] = [sorted(r.status_code for r in pair), start(1).status_code, start(2).json().get("detail")]
+    seen["approved"] = decided(one, "approved")
+    seen["refused"] = decided(start(2).json()["workflowRuns"][0]["runId"], "rejected")
+    # Someone takes the goods of the third after it was asked for, and before it's approved.
+    seen["changed"] = decided(start(3).json()["workflowRuns"][0]["runId"], "approved", lambda: j.http.post(f"{j.STUB}/_m2/business", json={"odoo": {**(now_ := held()["odoo"]), "stock.move": [{**m, **({"state": "confirmed"} if m["id"] == 3 else {})} for m in now_["stock.move"]]}}))
+    five = start(5).json()["workflowRuns"][0]["runId"]
+    seen["lost"] = decided(five, "approved", lambda: j.http.post(f"{j.STUB}/_m2/business", json={"lost": True}))
+    seen["lost_again"] = start(5).json().get("detail")
+    seen["held"] = {p["id"]: [p["priority"], p["scheduled_date"]] for p in held()["odoo"]["stock.picking"]}
+    seen["recorded"] = j.until("the changes to be recorded", 60, results, 1)
+    seen["too_early"] = [checked(), [r["state"] for r in results() if r["state"] != "ACTIONED"]]
+    # Another briefing, made after the promise for the fourth was moved. Then 35 days go by, for both briefings and what was recorded.
+    orders(*(o if o[0] != 4 else (4, 25, "confirmed", 25, False) for o in first))
+    _, moved = briefed()
+    seen["moved"] = next(d for d in moved["due"] if d["id"] == "4").get("first_due") is not None
+    shift = lambda text: (datetime.fromisoformat(text) - timedelta(days=35)).isoformat()  # noqa: E731
+    for row in j.rows("SELECT id, results FROM intelligence_overview_sweeps WHERE org_id=%s", org):
+        block = row["results"]["briefing"]["deliveries"]
+        block |= {"from": shift(block["from"]), "to": shift(block["to"]), "due": [{**d, "due": shift(d["due"])} for d in block["due"]]}
+        put("UPDATE intelligence_overview_sweeps SET results=%s, created_at=created_at - interval '35 days' WHERE id=%s", json.dumps(row["results"]), row["id"])
+    for n, due in ((1, 6), (5, 14)):
+        was, then = day(due), day(due - 35)
+        put("""UPDATE intelligence_outcome_events SET created_at = created_at - interval '35 days', metadata = replace(replace(metadata::text, %s, %s), %s, %s)::jsonb
+               WHERE org_id=%s AND outcome_event='play_business_result' AND metadata::text LIKE %s""", was.isoformat(), then.isoformat(), f"{n}:{was:%Y-%m-%d}", f"{n}:{then:%Y-%m-%d}", org, f"%\"{n}:{was:%Y-%m-%d}\"%")
+    # The first left in time, the second and the fifth late (the fifth's own record of what to read was lost with its answer, so it isn't counted), and the third and fourth between the first date and the later one.
+    orders((1, -29, "done", -29, -30), (2, -27, "done", -23, -23), (3, -23, "done", -19, -19), (4, -10, "done", -10, -12), (5, -21, "done", -17, -17))
+    seen["checked"] = [checked(), [r for r in results() if r["state"] != "ACTIONED"], checked(), len(results())]
+    seen["later"] = briefed()[1]["last"]
+    orders()
+    shown = next((w for w in seen["approved"]["shown"] or []), {"arguments": {}})["arguments"]
+    j.check("an_earlier_date_is_offered_only_for_a_delivery_that_is_ready_and_planned_too_late", seen["told"] == {"1": [["planned_late"], True], "2": [["planned_late"], True], "3": [["planned_late"], True], "4": [["stock"], False], "5": [["planned_late"], True]}
+            and seen["first"] == "plan_earlier" and seen["before_setup"] == {"listing": slug} and seen["first_offer"] == {"play": play, "item": f"{link}:1", "about": "S1"}, seen)
+    j.check("it_starts_once_from_its_briefing_by_an_admin_and_one_at_a_time", seen["refused_starts"] == [422, 422, 422, 403, 422] and seen["asked_twice"] == [[200, 422], 422, "Another order's earlier date is waiting for approval. One for S2 can be asked for after it."],
+            [seen["refused_starts"], seen["asked_twice"]])
+    j.check("the_approver_sees_the_exact_change_and_it_is_made_once", seen["approved"]["ended"] == "completed" and len(seen["approved"]["shown"]) == 1 and [shown.get(k) for k in ("order_id", "delivery_id", "goods", "ordered", "connector_id")] == ["1", "1", "2 Units of Desk", "2", link]
+            and seen["approved"]["sent"] == [["stock.picking", [1], {"scheduled_date": when(6), "priority": "1"}]] and seen["held"][1] == ["1", when(6)], seen["approved"])
+    j.check("a_refused_one_changes_nothing", seen["refused"]["ended"] == "failed" and seen["refused"]["sent"] == [] and seen["held"][2] == ["0", when(12)], seen["refused"])
+    j.check("an_order_that_changed_before_the_approval_is_left_alone", seen["changed"]["ended"] == "failed" and seen["changed"]["sent"] == [] and seen["changed"]["committed"] == 0 and seen["approved"]["committed"] == 1 and seen["held"][3] == ["0", when(16)], seen["changed"])
+    j.check("a_change_whose_answer_was_lost_is_not_sent_again", len(seen["lost"]["sent"]) == 1 and seen["lost"]["ended"] != "failed" and "already asked for" in str(seen["lost_again"]), [seen["lost"], seen["lost_again"]])
+    final = {r["run"]: r for r in seen["checked"][1]}
+    j.check("it_counts_by_when_the_order_left_and_once", seen["too_early"][1] == [] and final[one]["state"] == "VERIFIED SUCCESS" and final[one]["records"][0]["system"] == "odoo" and set(final) == {one} and five in {r["run"] for r in seen["recorded"]}
+            and seen["checked"][2] == "0" and seen["checked"][3] == len(seen["checked"][1]) + len(seen["recorded"]), [seen["too_early"], seen["checked"]])
+    j.check("a_promise_moved_before_another_briefing_is_still_late", seen["moved"] is True and {k: seen["later"][k] for k in ("in_time", "late", "counted", "how")} == {"in_time": 1, "late": 4, "counted": 5, "how": "same_orders"}, seen["later"])
 
 
 def moved_budget(result: dict, env: dict) -> None:

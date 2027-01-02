@@ -84,7 +84,7 @@ def test_everything_sent_comes_from_the_saved_briefing():
     ([saved("b1", customer("Birch", 9), days=2), saved("b2", customer("Elm", 9))], "sub_Birch", "b1", ORG, APPS),
     ([saved("b2", customer("Birch", 9))], "sub_Birch", "b2", "00000000-0000-4000-8000-0000000000ff", APPS),
     ([saved("b2", customer("Birch", 19), days=8)], "sub_Birch", "b2", ORG, APPS),
-    ([saved("b2", customer("Birch", 9), first="outreach")], "sub_Birch", "b2", ORG, APPS),
+    ([saved("b2", customer("Birch", 9), first="no_change")], "sub_Birch", "b2", ORG, APPS),
     ([saved("b2", customer("Birch", 9), advice_only=True)], "sub_Birch", "b2", ORG, APPS),
     ([saved("b2", customer("Birch", 9, reasons=()))], "sub_Birch", "b2", ORG, APPS),
     ([saved("b2", customer("Birch", 9, owner=False))], "sub_Birch", "b2", ORG, APPS),
@@ -93,11 +93,15 @@ def test_everything_sent_comes_from_the_saved_briefing():
     ([saved("b2", customer("Birch", 9))], "sub_Birch", "b2", ORG, APPS[:1]),
     ([saved("b2", customer("Birch", 9))], "sub_Birch", "b2", ORG, APPS[1:]),
     ([saved("b2", customer("Birch", 0.5))], "sub_Birch", "b2", ORG, APPS),
-], ids=["not-listed", "none-named", "an-older-one", "not-theirs", "a-week-old", "another-option-first", "advice-only", "nothing-in-the-way", "no-owner", "no-company", "two-plans", "crm-removed", "billing-removed", "too-late"])
+], ids=["not-listed", "none-named", "an-older-one", "not-theirs", "a-week-old", "better-left-alone", "advice-only", "nothing-in-the-way", "no-owner", "no-company", "two-plans", "crm-removed", "billing-removed", "too-late"])
 def test_what_the_latest_briefing_does_not_offer_is_not_started(linked, sweeps, item, key, org, apps):
     linked(apps)
     with pytest.raises(BriefingOptionUnavailable):
         inputs(company(*sweeps), item, key, org)
+
+
+def test_it_can_still_be_asked_for_when_something_that_cannot_be_started_comes_first():
+    assert inputs(company(saved("b2", customer("Birch", 9), first="outreach")))["SUBSCRIPTION_ID"] == "sub_Birch"
 
 
 @pytest.mark.parametrize("status, sub, moved, said", [

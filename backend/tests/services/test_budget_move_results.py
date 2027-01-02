@@ -9,6 +9,7 @@ import pytest
 from app.connectors.google_ads import budget_move_id
 from app.marketplace.marketplace3.outcome_pack_plays import outcome_pack_play_assets
 from app.outcome_packs.manifests.growth_pipeline import PLAYS
+from app.services.briefing_run_inputs import needs_briefing
 from app.services import play_outcome_measurement as measured
 from app.services import sealed_read_execution
 from app.services.connector_output_refs import collect_connector_output_refs
@@ -160,4 +161,5 @@ def test_a_play_is_not_installed_without_an_app_its_own_steps_need():
     needs = {a.config["key"]: {c["connectorType"]: c["required"] for c in a.required_connectors} for a in outcome_pack_play_assets()}
     assert needs["marketing_to_sales_move_budget"] == {"hubspot": True, "google_ads": True}
     assert needs["renewals_follow_up"] == {"stripe": True, "hubspot": True}
-    assert all(apps == {"hubspot": True} for key, apps in needs.items() if key not in ("marketing_to_sales_move_budget", "renewals_follow_up"))
+    assert needs["deliveries_plan_earlier"] == {"odoo": True}
+    assert all(apps == {"hubspot": True} for key, apps in needs.items() if not needs_briefing(key))

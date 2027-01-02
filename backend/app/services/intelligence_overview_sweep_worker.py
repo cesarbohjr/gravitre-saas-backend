@@ -146,7 +146,7 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
         logger.warning("campaign comparison failed error=%s", type(exc).__name__)
         compared = _uncompared()
     renewals = _renewals(client, settings, org_id, readings, connected, now)
-    deliveries = _deliveries(client, org_id, readings, now)
+    deliveries = _deliveries(client, settings, org_id, readings, now)
     try:
         return assess(readings, now=now, not_supported=not_supported, compared=compared, renewals=renewals, deliveries=deliveries)
     except Exception as exc:  # noqa: BLE001 — nor must showing any of them.
@@ -249,17 +249,18 @@ def _deliveries_unknown() -> dict[str, Any]:
     return stopped(["Your promised orders couldn't be worked out this time."])
 
 
-def _deliveries(client: Any, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
+def _deliveries(client: Any, settings: Settings, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
     """Which promised orders are late or may be, and how those an earlier briefing listed turned out."""
-    from app.services.late_deliveries import DEFINITION, DUE_DAYS, investigate_deliveries
-    from app.services.renewals import last_list
+    from app.services.late_deliveries import KNOWN_DAYS, first_listed, investigate_deliveries
+    from app.services.recommendation_quality_engine import RecommendationQualityEngine
 
     if all(r.kind != "orders" for r in readings):
         return None
     try:
-        # No older than the orders read: one promised before those would look gone.
-        rows = _kept_lists(client, org_id, "deliveries", now, 2 * DUE_DAYS - 15)
-        return investigate_deliveries(readings, now=now, earlier=last_list(rows, now, part="deliveries", version=DEFINITION["version"], settled=1))
+        rows = _kept_lists(client, org_id, "deliveries", now, KNOWN_DAYS)
+        earlier, first = first_listed(rows, now)
+        return investigate_deliveries(readings, now=now, earlier=earlier, first=first,
+                                      rank=lambda some: asyncio.run(RecommendationQualityEngine(settings).rank_recommendations(some, org_id=org_id, proven_only=True)))
     except Exception as exc:  # noqa: BLE001 — nor must this.
         logger.warning("deliveries failed error=%s", type(exc).__name__)
         return _deliveries_unknown()

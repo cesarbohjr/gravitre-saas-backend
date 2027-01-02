@@ -2,29 +2,37 @@
 
 Part of Analyze my business. The order system says what was promised and when an order left; it doesn't say when it arrived. So an order can be
 shown to be late, and one that left in time is called just that. The promised dates are kept with the briefing: one moved later doesn't count.
-Everything here is advice. No app connected here can move stock between orders or change a date with an approval.
+One thing can be done from here, with an approval: a delivery that has all its goods and is only planned too late can be planned for the promised date.
+The rest is advice. No app connected here can move stock between orders or agree a new date.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 from app.services.business_assessment import Reading, count, moment
+from app.services.renewals import last_list
 
 DUE_DAYS = 30
 SHORT_DAYS = 7  # Waiting for stock this close to its date is a sign. Further off it's usual.
+COUNTED_DAYS, KNOWN_DAYS = 45, 120  # How old a list may be to be counted again, and to say what an order was first promised for.
 GRACE = timedelta(days=1)  # Dates are kept in UTC, so a day here may end in the next one there.
 DEFINITION = {
-    "version": 1, "unit": "orders", "due_within_days": DUE_DAYS,
+    "version": 2, "unit": "orders", "due_within_days": DUE_DAYS,
+    "share": "Those in time, of all that were due and not cancelled. What couldn't be told stays in the count.",
+    "source": "The order system alone: the order's promised date, what is ordered and has left on its lines, and its deliveries. As of when it was read for the briefing.",
     "due": "Confirmed orders with a promised date in this window and goods that haven't all left.",
-    "in_time": "All that was ordered left no more than a day after the date first listed. Whether it arrived isn't known.",
+    "in_time": "All that was ordered left no more than a day after the date in the first briefing that listed it. Whether it arrived isn't known.",
     "late": "Something in it left more than a day after that date, or still hasn't left. An order sent in parts counts by its last part.",
     "part": "What left was in time, but less than was ordered, and nothing more is planned.",
     "cancelled": "The order, or every delivery in it, was cancelled. Not counted in the share.",
-    "unknown": "The order system doesn't show it any more, shows no goods or no date for them, or goods came back or in, so it can't be told.",
+    "unknown": "The order system doesn't show it any more, shows no goods or no date for them, goods came back or in, or less is ordered than when it was listed, so it can't be told.",
 }
 RANKER = "recommendation_ranker"
-NO_CHANGE, SEND_FIRST, MOVE_STOCK, NEW_DATE, EARLIER_STEP = "no_change", "send_first", "move_stock", "new_date", "earlier_step"
+NO_CHANGE, PLAN_EARLIER, SEND_FIRST, MOVE_STOCK, NEW_DATE, EARLIER_STEP = "no_change", "plan_earlier", "send_first", "move_stock", "new_date", "earlier_step"
+PLAN_PLAY = "deliveries_plan_earlier"
+# What can go out as it is comes first, then what takes from another order, then finding out, then asking the customer to wait.
+_USUAL = {NO_CHANGE: 0.5, PLAN_EARLIER: 0.6, SEND_FIRST: 0.58, MOVE_STOCK: 0.56, EARLIER_STEP: 0.54, NEW_DATE: 0.52}
 _REASONS = {"past": "past the promised date and not sent", "planned_late": "planned to leave after the promised date", "stock": "waiting for stock with the date close"}
 _TO_CUSTOMER = {"outgoing", "dropship"}
 
@@ -47,7 +55,7 @@ def _still_to_go(order: dict[str, Any]) -> bool:
     return order["left"] in ("some", "none") and bool(_open(order) or not order["deliveries"] or (order["left"] == "none" and _kept(order) and not _gone(order)))
 
 
-def _how_it_went(order: dict[str, Any] | None, promised: datetime, *, was_late: bool = False) -> str:
+def _how_it_went(order: dict[str, Any] | None, promised: datetime, *, was_late: bool = False, ordered: float | None = None) -> str:
     if order is None:
         return "late" if was_late else "unknown"  # Already past its date when it was listed.
     if order["state"] == "cancelled" or (order["left"] == "none" and order["deliveries"] and not _kept(order)):
@@ -62,7 +70,62 @@ def _how_it_went(order: dict[str, Any] | None, promised: datetime, *, was_late: 
         return "late"
     if not gone or order["left"] == "none":
         return "unknown"  # What the order says and what its deliveries say don't agree.
+    if ordered is not None and order["ordered"] < ordered:
+        return "unknown"  # Sending less than was promised isn't sending it in time. Whether the customer asked for less can't be seen.
     return "in_time" if order["left"] == "all" else "part"
+
+
+def first_listed(rows: list[dict[str, Any]], now: datetime) -> tuple[dict[str, Any] | None, dict[tuple[str, str], dict[str, Any]]]:
+    """From what briefings kept, newest first: the last list whose dates have passed, each order with the date it was first listed with,
+    and every order as it was first listed. A briefing made after a promise moved would otherwise hide the move. Each list also carries
+    what was known then, so it stays known when the first list is too old to be read."""
+    first: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in reversed(rows):
+        kept = row.get("deliveries") or {}
+        for d in (kept.get("due") or []) if (kept.get("definition") or {}).get("version") == DEFINITION["version"] else []:
+            known = d.get("first") or {}
+            was = first.setdefault((d["connector"], d["id"]), {**d, "due": known.get("due") or d["due"], "ordered": known.get("ordered", d.get("ordered")), "reasons": list(d.get("reasons") or [])})
+            if ("past" in (d.get("reasons") or []) or known.get("past")) and "past" not in was["reasons"]:
+                was["reasons"].append("past")
+    # No older than the orders read: one promised before those would look gone.
+    recent = [row for row in rows if (made := moment(row.get("created_at"))) and made >= now - timedelta(days=COUNTED_DAYS)]
+    last = last_list(recent, now, part="deliveries", version=DEFINITION["version"], settled=1)
+    if last is None:
+        return None, first
+    since, until = moment(last["from"]), moment(last["to"])
+    listed = {(d["connector"], d["id"]) for d in last["due"]}
+    return {**last, "due": [d for key, d in first.items() if key in listed or ((when := moment(d["due"])) and since and until and since <= when <= until)]}, first
+
+
+def to_bring_forward(order: dict[str, Any], now: datetime) -> dict[str, str] | None:
+    """The one delivery that would send all of an order in time if it were planned for the promised date: everything still to send is in it
+    and there, and only its date is too late. None when its date has come, or when anything else has to happen first."""
+    open_ones = _open(order)
+    if order["state"] != "confirmed" or order["left"] not in ("none", "some") or now >= order["promised"] or len(open_ones) != 1:
+        return None
+    (one,) = open_ones
+    if one["way"] != "outgoing" or one["state"] != "assigned" or not one["items"] or any(i["state"] != "assigned" for i in one["items"]) or not one["planned"] or one["planned"] <= order["promised"] + GRACE:
+        return None
+    inside: dict[str, float] = {}
+    for i in one["items"]:
+        inside[str(i["product"])] = inside.get(str(i["product"]), 0) + i["quantity"]
+    # The order may have been changed without its delivery, or the rest may have no delivery yet.
+    if "None" in inside or inside.keys() != order["to_send"].keys() or any(abs(inside[k] - order["to_send"][k]) > 1e-6 for k in inside):
+        return None
+    return {"delivery": one["id"], "planned": one["planned"].isoformat(), "ordered": amount(order["ordered"]),
+            "goods": ", ".join(f"{amount(i['quantity'])} {i['unit_name']} of {i['product_name']}" for i in sorted(one["items"], key=lambda i: i["id"]))}
+
+
+def amount(quantity: float) -> str:
+    return f"{quantity:.12g}"
+
+
+def sent_in_time(order: dict[str, Any] | None, due: datetime, now: datetime, changed: datetime | None = None, ordered: float | None = None) -> str:
+    """How one order went by the date promised and the amount ordered when it was changed, told as the lists above tell it. ``after_due``: what was changed was changed too late to count."""
+    if changed and changed >= due:
+        return "after_due"
+    went = _how_it_went(order, due, ordered=ordered)
+    return "pending" if went == "late" and order and _still_to_go(order) and now <= due + GRACE else went
 
 
 def _tally(some: list[str]) -> dict[str, int]:
@@ -99,8 +162,10 @@ def stopped(why: list[str]) -> dict[str, Any]:
             "models": [{"name": RANKER, "state": "skipped", "changed": False, "why": "There was nothing to compare, so it wasn't asked."}]}
 
 
-def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """``earlier`` is the list an older briefing kept, whose dates have passed. None when no order system is connected."""
+def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: dict[str, Any] | None = None, first: dict[tuple[str, str], dict[str, Any]] | None = None,
+                           rank: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None) -> dict[str, Any] | None:
+    """``earlier`` is the list an older briefing kept, whose dates have passed, and ``first`` each order as it was first listed: see ``first_listed``. None when no order system is connected.
+    ``rank`` puts choices in order by how earlier ones turned out here, where that is known."""
     books = [r for r in readings if r.kind == "orders"]
     if not books:
         return None
@@ -113,14 +178,22 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
         waiting = [o for o in r.rows or [] if o["state"] == "confirmed" and _still_to_go(o) and o["promised"] <= until]
         told = []
         for o in waiting:
+            # Promised for a later date than it was first listed with: what it was first promised for can't be kept by planning it for the new one.
+            was = (first or {}).get((str(r.connector), o["id"])) or {}
+            before = moment(was.get("due"))
+            moved = bool(before) and o["promised"] > before + GRACE  # type: ignore[operator]
+            cut = was.get("ordered") is not None and o["ordered"] < was["ordered"]
             open_ones = _open(o)
             short = bool(_short(o))
             reasons = [name for name, yes in (
                 ("past", now > o["promised"] + GRACE), ("planned_late", any(d["way"] in _TO_CUSTOMER and d["planned"] and d["planned"] > o["promised"] + GRACE for d in open_ones)),
                 ("stock", short and now <= o["promised"] + GRACE and o["promised"] <= now + timedelta(days=SHORT_DAYS))) if yes]
             told.append((o, {"id": o["id"], "connector": str(r.connector), "name": o["name"], "customer": o["customer"], "due": o["promised"].isoformat(), "amount": o["amount"], "currency": o["currency"],
+                             "ordered": o["ordered"], **({"first_due": before.isoformat()} if moved else {}),  # type: ignore[union-attr]
+                             **({"first": {"due": was["due"], "ordered": was.get("ordered"), "past": "past" in was["reasons"]}} if before else {}),
                              "reasons": reasons, "ready": not short and any(d["state"] == "assigned" for d in open_ones), "short": short,
-                             "part_ready": short and any(d["state"] == "assigned" for d in open_ones)}))
+                             "part_ready": short and any(d["state"] == "assigned" for d in open_ones),
+                             **({"bring": bring} if "planned_late" in reasons and not moved and not cut and (bring := to_bring_forward(o, now)) else {})}))
         # Two accounts stay apart: stock is never offered from one to the other.
         swaps += _swaps([o for o, t in told if t["reasons"] and t["short"]], [o for o in r.rows or [] if o["state"] == "confirmed" and not any(t["id"] == o["id"] and t["reasons"] for _, t in told)], str(r.connector))
         due += [t for _, t in told]
@@ -131,7 +204,7 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
     if not partly:  # Counted in part, orders that were sent would look gone.
         if listed := [d for d in (earlier or {}).get("due") or [] if d["connector"] in {str(r.connector) for r in books}]:  # Not of an account removed since.
             have = {(str(r.connector), o["id"]): o for r in books for o in r.rows or []}
-            went = [_how_it_went(have.get((d["connector"], d["id"])), moment(d["due"]), was_late="past" in d.get("reasons", [])) for d in listed if moment(d["due"])]  # type: ignore[arg-type]
+            went = [_how_it_went(have.get((d["connector"], d["id"])), moment(d["due"]), was_late="past" in d.get("reasons", []), ordered=d.get("ordered")) for d in listed if moment(d["due"])]  # type: ignore[arg-type]
             last = {**_tally(went), "from": earlier["from"], "to": earlier["to"], "how": "same_orders"}  # type: ignore[index]
         else:
             went = [_how_it_went(o, o["promised"]) for r in books for o in r.rows or [] if now - timedelta(days=DUE_DAYS) <= o["promised"] < now - GRACE and o["left"]]
@@ -143,22 +216,30 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
         text.append("These records say when an order left, not when it arrived. One that left in time may still have arrived late.")
     if last:
         text.append("How the last ones went was worked out from the promised dates as they are now. One moved in between can't be seen." if last["how"] == "order_system"
-                    else "The same orders were counted, by the dates first listed. A promise moved since doesn't make one in time.")
+                    else "The same orders were counted, by the dates they were first listed with. A promise moved since doesn't make one in time; one moved before any briefing listed it can't be seen.")
+    if changed := sum("first_due" in d for d in due):
+        text.append(f"{count(changed, 'order')} {'was' if changed == 1 else 'were'} promised for an earlier date before. {'It counts' if changed == 1 else 'They count'} by that one later.")
 
     movable = {(m["connector"], m["order"]) for m in swaps}
-    groups: dict[str, list[dict[str, Any]]] = {SEND_FIRST: [], MOVE_STOCK: [], EARLIER_STEP: [], NEW_DATE: []}
+    groups: dict[str, list[dict[str, Any]]] = {PLAN_EARLIER: [], SEND_FIRST: [], MOVE_STOCK: [], EARLIER_STEP: [], NEW_DATE: []}
     for d in risky:
-        groups[SEND_FIRST if d["ready"] else EARLIER_STEP if not d["short"] else MOVE_STOCK if (d["connector"], d["id"]) in movable else NEW_DATE].append(d)
-    options = [{"kind": NO_CHANGE, "advice_only": False, "orders": []},
-               *({"kind": k, "advice_only": True, "orders": [{"id": d["id"], "connector": d["connector"]} for d in some], "part_ready": sum(d["part_ready"] for d in some)} for k, some in groups.items() if some)]
-    # What can go out as it is comes first, then what takes from another order, then finding out, then asking the customer to wait.
-    first = next((o["kind"] for o in options if o["kind"] != NO_CHANGE), NO_CHANGE) if due else None
+        groups[PLAN_EARLIER if "bring" in d else SEND_FIRST if d["ready"] else EARLIER_STEP if not d["short"] else MOVE_STOCK if (d["connector"], d["id"]) in movable else NEW_DATE].append(d)
+    options = [{"kind": NO_CHANGE, "confidence": _USUAL[NO_CHANGE], "advice_only": False, "orders": []},
+               *({"kind": k, "confidence": _USUAL[k], "advice_only": k != PLAN_EARLIER, **({"play_key": PLAN_PLAY} if k == PLAN_EARLIER else {}), "orders": [{"id": d["id"], "connector": d["connector"]} for d in some], "part_ready": sum(d["part_ready"] for d in some)} for k, some in groups.items() if some)]
+    usual = max(options, key=lambda o: o["confidence"] if o["kind"] != NO_CHANGE or len(options) == 1 else 0)["kind"]
+    ranked = rank([{k: o.get(k) for k in ("play_key", "kind", "confidence")} for o in options]) if rank and groups[PLAN_EARLIER] else []
+    past_results = any(o.get("past_results_used") for o in ranked)
+    first = (ranked[0]["kind"] if past_results else usual) if due else None
+    if past_results:
+        text.append("Earlier results here, checked in the order system, had a say in what is put first.")
     past = [d for d in due if "past" in d["reasons"]]
     ahead = [d for d in due if d not in past]
     goal = {"metric": "Orders sent in time", "baseline": 0, "target": len(ahead), "unit": "orders", "days": (moment(ahead[-1]["due"]) - now).days + 2} if risky and ahead else None  # type: ignore[operator]
     return {"state": "compared" if due else "none_due", "definition": DEFINITION, "from": now.isoformat(), "to": until.isoformat(), "due": due, "at_risk": len(risky), "last": last,
             "options": options, "moves": swaps, "first": first, "goal": goal, "text": text,
-            "models": [{"name": RANKER, "state": "skipped", "changed": False, "why": "Nothing here can carry these out yet, so there are no checked results for it to learn from."}]}
+            "models": [{"name": RANKER, "state": "used" if past_results else "skipped", "changed": past_results and first != usual,
+                        "why": "Results of earlier choices here, checked at their source, had a say." if past_results else
+                        "There are too few checked results of earlier choices here, or their use isn't switched on." if groups[PLAN_EARLIER] else "Nothing here can carry these out, so there are no checked results for it to go by."}]}
 
 
 def reasons_told(risky: list[dict[str, Any]]) -> str:
@@ -168,7 +249,9 @@ def reasons_told(risky: list[dict[str, Any]]) -> str:
 def next_step(found: dict[str, Any]) -> str:
     """What could be done, for how many, each as advice."""
     size = {o["kind"]: len(o["orders"]) for o in found["options"]}
-    told = []
+    told, left = [], found["first"] == NO_CHANGE
+    if here := size.get(PLAN_EARLIER, 0):
+        told.append(f"{count(here, 'order')} {'has' if here == 1 else 'have'} all {'its' if here == 1 else 'their'} goods and {'is' if here == 1 else 'are'} only planned too late. {'It' if here == 1 else 'They'} could be planned for the promised date.")
     if n := size.get(SEND_FIRST, 0):
         told.append(f"{count(n, 'order')} {'is' if n == 1 else 'are'} ready for the next step and could go first.")
     if n := size.get(MOVE_STOCK, 0):
@@ -181,4 +264,6 @@ def next_step(found: dict[str, Any]) -> str:
         told.append(f"For {count(n, 'order')} no later order has stock set aside that would cover {'it' if n == 1 else 'them'}, so you could agree a new date with the customer.")
     if n := sum(o.get("part_ready", 0) for o in found["options"]):
         told.append(f"{count(n, 'order')} {'has' if n == 1 else 'have'} a part that could go now.")
-    return " ".join([*told, "Stock that isn't set aside, and what each choice costs, aren't read here. This is advice: Gravitre can't carry it out in this app."])
+    return " ".join([*(["Earlier results here don't speak for stepping in, so leaving it comes first."] if left else []), *told, "Stock that isn't set aside, and what each choice costs, aren't read here.",
+                     *(["Planning a delivery earlier can be asked for from here, and is approved first."] if here and not left else []),
+                     *([f"{'The rest' if here else 'This'} is advice: Gravitre can't carry it out in this app."] if not here or any(k != PLAN_EARLIER and n for k, n in size.items()) else [])])

@@ -251,7 +251,12 @@ describe("the briefing's buttons", () => {
     await press("Ask for a follow-up with Birch Ltd")
     await show(withStart({ listing: "customer-success-play-renewals_follow_up" }))
     await press("Set up renewal follow-ups")
-    expect(did.open.mock.calls).toEqual([["/plays/renewals_follow_up?briefing=sweep-1&item=sub_1%26x"], ["/marketplace/assets/customer-success-play-renewals_follow_up"]])
+    await show(withStart({ play: "deliveries_plan_earlier", item: "c-1:42", about: "S42" }))
+    await press("Ask to plan order S42 for its promised date")
+    await show(withStart({ listing: "customer-success-play-deliveries_plan_earlier" }))
+    await press("Set up earlier deliveries")
+    expect(did.open.mock.calls).toEqual([["/plays/renewals_follow_up?briefing=sweep-1&item=sub_1%26x"], ["/marketplace/assets/customer-success-play-renewals_follow_up"],
+      ["/plays/deliveries_plan_earlier?briefing=sweep-1&item=c-1%3A42"], ["/marketplace/assets/customer-success-play-deliveries_plan_earlier"]])
     await show(withStart({ waiting: "Its result can be counted from 30 January." }))
     expect(box.textContent).toContain("Its result can be counted from 30 January.")
     for (const none of [withStart(undefined), withStart({ play: "p" }, null), withStart({ waiting: "Later." })]) {

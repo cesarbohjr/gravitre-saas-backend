@@ -407,8 +407,17 @@ class Model(BaseHTTPRequestHandler):
             asked = body["params"]
             if asked["method"] == "authenticate":
                 return self.reply(200, {"result": 7})
-            model, verb, (domain,), more = asked["args"][3:7]
+            model, verb, given, more = asked["args"][3:7]
             BUSINESS["asked"].append(["odoo", verb, model])
+            if verb in ("write", "read") and "odoo" not in BUSINESS["down"]:
+                rows = [r for r in BUSINESS["odoo"][model] if r["id"] in given[0]]
+                if verb == "read":
+                    return self.reply(200, {"result": [{k: r[k] for k in ("id", *more["fields"])} for r in rows]})
+                for r in rows:
+                    r.update(given[1])
+                BUSINESS.setdefault("written", []).append([model, *given])
+                return self.reply(503, {}) if BUSINESS.pop("lost", False) else self.reply(200, {"result": True})  # Changed, and its answer never arrives.
+            (domain,) = given
             fits = {"in": lambda a, b: a in b, "=": lambda a, b: a == b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
             value = lambda row, key: row[key][0] if isinstance(row[key], list) and key != "picking_ids" else row[key]  # noqa: E731
             rows = [r for r in BUSINESS["odoo"][model] if all(fits[op](value(r, key), wanted) for key, op, wanted in domain)][more.get("offset", 0):][:more.get("limit") or None]

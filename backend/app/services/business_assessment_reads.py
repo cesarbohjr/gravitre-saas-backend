@@ -162,15 +162,19 @@ def _odoo(o: dict[str, Any]) -> dict[str, Any] | None:
     goods = [(number(g.get("product_uom_qty")), number(g.get("qty_delivered"))) for g in o["goods"]]
     if any(None in g for g in goods):
         return None
+    to_send: dict[str, float] = {}
+    for g, (wanted, sent) in zip(o["goods"], goods, strict=True):
+        if wanted > sent:  # type: ignore[operator]
+            to_send[str(_pair(g.get("product_id")))] = to_send.get(str(_pair(g.get("product_id"))), 0) + wanted - sent  # type: ignore[operator]
     deliveries = []
     for d in o["deliveries"]:
-        items = [{"id": f"{i.get('id')}", "product": _pair(i.get("product_id")), "product_name": str(_pair(i.get("product_id"), 1) or "a product"), "unit": _pair(i.get("product_uom")),
+        items = [{"id": f"{i.get('id')}", "product": _pair(i.get("product_id")), "product_name": str(_pair(i.get("product_id"), 1) or "a product"), "unit": _pair(i.get("product_uom")), "unit_name": str(_pair(i.get("product_uom"), 1) or "units"),
                   "quantity": number(i.get("product_uom_qty")), "state": str(i.get("state"))} for i in d.get("items") or []]
         if not d.get("state") or any(i["quantity"] is None for i in items):
             return None
         deliveries.append({"id": str(d.get("id")), "state": str(d["state"]), "way": str(d.get("picking_type_code")), "planned": moment(d.get("scheduled_date") or None), "sent": moment(d.get("date_done") or None), "place": _pair(d.get("location_id")), "items": items})
     return {"id": str(o["id"]), "name": o.get("name") or str(o["id"]), "customer": _pair(o.get("partner_id"), 1), "amount": number(o.get("amount_total")), "currency": _currency(_pair(o.get("currency_id"), 1)),
-            "state": state, "promised": promised, "created": moment(o.get("date_order") or None), "deliveries": deliveries,
+            "state": state, "promised": promised, "created": moment(o.get("date_order") or None), "deliveries": deliveries, "ordered": sum(wanted for wanted, _ in goods), "to_send": to_send,  # type: ignore[misc]
             "left": None if not any(wanted > 0 for wanted, _ in goods) else "all" if all(sent >= wanted for wanted, sent in goods) else "some" if any(sent > 0 for _, sent in goods) else "none"}  # type: ignore[operator]
 
 

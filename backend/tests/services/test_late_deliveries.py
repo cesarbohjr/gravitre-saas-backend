@@ -11,7 +11,7 @@ from app.connectors import odoo
 from app.services import business_assessment_reads as reads
 from app.services import intelligence_overview_sweep_worker as worker
 from app.services.business_assessment import Reading, assess, without_removed_apps
-from app.services.late_deliveries import DEFINITION, investigate_deliveries
+from app.services.late_deliveries import DEFINITION, first_listed, investigate_deliveries, to_bring_forward
 from tests.services.test_business_assessment import NOW, ORG, Db, company, figure, found
 
 
@@ -28,9 +28,10 @@ def parcel(n, state="assigned", *items, planned=None, sent=None, place=8, way="o
 
 
 def order(n, promised, *parcels, state="sale", left=None):
-    """``left`` is what was ordered and what left, line by line. As its deliveries say, when it isn't given."""
-    lines = left or [(1, int(p["state"] == "done")) for p in parcels if p["picking_type_code"] in ("outgoing", "dropship")] or [(1, 0)]
-    return {"goods": [{"id": k, "order_id": [n, "S"], "product_uom_qty": wanted, "qty_delivered": sent} for k, (wanted, sent) in enumerate(lines)], "id": n, "name": f"S{n:03}", "partner_id": [n, f"Company {n}"], "amount_total": 100 * n, "currency_id": [1, "USD"], "state": state, "date_order": at(-90),
+    """``left`` is what was ordered and what left, line by line. As what is in its deliveries says, when it isn't given."""
+    inside = [(i["product_id"][0], i["product_uom_qty"], p["state"] == "done") for p in parcels if p["picking_type_code"] in ("outgoing", "dropship") for i in p["items"]]
+    lines = [(wanted, sent, 1) for wanted, sent in left or []] or [(many, many * done, product) for product, many, done in inside] or [(1, 0, 1)]
+    return {"goods": [{"id": k, "order_id": [n, "S"], "product_id": [product, f"Product {product}"], "product_uom_qty": wanted, "qty_delivered": sent} for k, (wanted, sent, product) in enumerate(lines)], "id": n, "name": f"S{n:03}", "partner_id": [n, f"Company {n}"], "amount_total": 100 * n, "currency_id": [1, "USD"], "state": state, "date_order": at(-90),
             "commitment_date": at(promised), "deliveries": list(parcels)}
 
 
@@ -58,7 +59,8 @@ def test_which_orders_are_late_or_may_be():
     f = found(brief)["odoo:orders_at_risk"]
     assert f["title"] == "4 of 7 orders to send are late or may be" and f["detail"] == "2 past the promised date and not sent, 1 planned to leave after the promised date, 1 waiting for stock with the date close."
     assert [r["name"] for r in f["records"]] == ["S011", "S001", "S004", "S003"] and f["goal"]["target"] == 5 and figure(brief, "odoo:orders_due")["value"] == 7
-    assert "This is advice: Gravitre can't carry it out in this app." in f["why"]
+    assert "Planning a delivery earlier can be asked for from here, and is approved first. The rest is advice: Gravitre can't carry it out in this app." in f["why"]
+    assert [(d["id"], d["bring"]) for d in told["due"] if "bring" in d] == [("3", {"delivery": "3", "planned": (NOW + timedelta(days=22)).isoformat(), "ordered": "2", "goods": "2 Units of Product 1"})]
     json.dumps(brief)
 
 
@@ -225,6 +227,103 @@ def test_the_worker_uses_its_own_workspaces_list_and_a_failure_costs_only_this()
     rows = [book(order(1, 20, parcel(1, "done", sent=-2)))]
     row = {"status": "completed", "created_at": (NOW - timedelta(days=35)).isoformat(), "deliveries": kept((1, -10))}
     mine, theirs = Sweeps(intelligence_overview_sweeps=[{**row, "org_id": ORG}]), Sweeps(intelligence_overview_sweeps=[{**row, "org_id": "another"}])
-    assert worker._deliveries(mine, ORG, rows, NOW)["last"]["late"] == 1 and worker._deliveries(theirs, ORG, rows, NOW)["last"] is None
+    told = lambda db, some=rows: worker._deliveries(db, SimpleNamespace(outcome_learning_handler_enabled=False), ORG, some, NOW)  # noqa: E731
+    assert told(mine)["last"]["late"] == 1 and told(theirs)["last"] is None
     mine.down.add("intelligence_overview_sweeps")
-    assert worker._deliveries(mine, ORG, rows, NOW)["text"] == ["Your promised orders couldn't be worked out this time."] and worker._deliveries(mine, ORG, [], NOW) is None
+    assert told(mine)["text"] == ["Your promised orders couldn't be worked out this time."] and told(mine, []) is None
+
+
+def listed(days_ago, *due, reasons=(), ordered=1):
+    """A list an earlier briefing kept: each order with the date promised for it then, in days from now."""
+    made = NOW - timedelta(days=days_ago)
+    return {"created_at": made.isoformat(), "deliveries": {"definition": DEFINITION, "from": made.isoformat(), "to": (made + timedelta(days=30)).isoformat(),
+            "due": [{"id": str(n), "connector": "c-odoo", "due": (NOW + timedelta(days=d)).isoformat(), "reasons": list(reasons), "ordered": ordered} for n, d in due]}}
+
+
+def after(rows, *orders):
+    earlier, first = first_listed(rows, NOW)
+    books = [book(*orders)]
+    told = investigate_deliveries(books, now=NOW, earlier=earlier, first=first)
+    return told, assess(books, now=NOW, deliveries=told)
+
+
+def test_a_briefing_made_after_a_promise_moved_does_not_hide_the_move():
+    sent = order(1, -20, parcel(1, "done", sent=-22))  # First promised for 35 days ago, moved to 20 days ago, and sent between.
+    two = [listed(37, (1, -20)), listed(40, (1, -35))]
+    assert after(two[1:], sent)[0]["last"]["late"] == after(two, sent)[0]["last"]["late"] == 1 and after(two[:1], sent)[0]["last"]["in_time"] == 1
+    # Moved so far that the newer list doesn't have it, it's still counted by the first date.
+    assert after([listed(33, (2, -20)), listed(40, (1, -10))], order(1, 20, parcel(1)), order(2, -20, parcel(2, "done", sent=-21)))[0]["last"] | {"from": 0, "to": 0} == {
+        "in_time": 1, "late": 1, "part": 0, "cancelled": 0, "unknown": 0, "total": 2, "counted": 2, "from": 0, "to": 0, "how": "same_orders"}
+    # Promised for an earlier date later on: what was said first still decides.
+    assert after([listed(37, (1, -30)), listed(40, (1, -20))], order(1, -30, parcel(1, "done", sent=-22)))[0]["last"]["in_time"] == 1
+    assert first_listed([{"deliveries": {**listed(40, (1, -35))["deliveries"], "definition": {"version": 1}}}], NOW) == (None, {})
+
+
+def test_an_order_cut_down_or_late_in_any_list_is_not_in_time():
+    rest = order(2, -20, parcel(2, "done", sent=-21))
+    went = lambda *rows, now=(6, 6): after(list(rows), order(1, -20, parcel(1, "done", sent=-22), left=[now]), rest)[0]["last"]  # noqa: E731
+    assert went(listed(40, (1, -20), (2, -20), ordered=1))["in_time"] == 2 and went(listed(40, (1, -20), ordered=10), listed(41, (2, -20)))["unknown"] == 1
+    assert went(listed(37, (1, -20), (2, -20), reasons=["past"]), listed(40, (1, -20), (2, -20)))["late"] == 2
+
+
+def test_what_was_first_promised_is_still_known_when_the_first_list_is_too_old_to_be_read(monkeypatch):
+    monkeypatch.setattr(worker, "_kept_lists", lambda _c, _o, _p, now, days: [r for r in kept_rows if r["created_at"] >= (now - timedelta(days=days)).isoformat()])
+    told = lambda *orders: worker._deliveries(None, SimpleNamespace(outcome_learning_handler_enabled=False), ORG, [book(*orders)], NOW)["last"]  # noqa: E731
+    went = order(1, -10, parcel(1, "done", sent=-12), left=[(2, 2)])
+    newer = [listed(31, (1, -10)), listed(44, (1, -10))]
+    kept_rows = [*newer, listed(52, (1, -25), ordered=2)]
+    assert told(went)["late"] == 1  # Too old to be counted again itself, and it still says what was promised.
+    kept_rows = [*newer, listed(130, (1, -25))]
+    assert told(went)["in_time"] == 1  # Nothing that can be read says otherwise.
+    # A list carries it on: made by looking at the order while the first list could still be read.
+    (one,) = after([listed(5, (1, 2), ordered=9)], order(1, 20, parcel(1, planned=24)))[0]["due"]
+    assert one["first"] == {"due": (NOW + timedelta(days=2)).isoformat(), "ordered": 9, "past": False}
+    for first, left, state in (({"due": (NOW + timedelta(days=-25)).isoformat(), "ordered": 2, "past": False}, [(2, 2)], "late"), ({"due": (NOW + timedelta(days=-10)).isoformat(), "ordered": 9, "past": False}, [(2, 2)], "unknown"),
+                               ({"due": (NOW + timedelta(days=-10)).isoformat(), "ordered": 2, "past": True}, [(2, 2)], "late")):
+        row = listed(31, (1, -10), (2, -10))
+        row["deliveries"]["due"][0]["first"] = first
+        kept_rows = [row]
+        assert told(order(1, -10, parcel(1, "done", sent=-12), left=left), order(2, -10, parcel(2, "done", sent=-12))) | {"from": 0, "to": 0} == {"in_time": 1, "late": 0, "part": 0, "cancelled": 0, "unknown": 0, "total": 2, "counted": 2, "from": 0, "to": 0, "how": "same_orders", state: 1}
+
+
+def test_an_order_whose_promise_was_moved_is_said_and_not_planned_for_the_new_date():
+    late = order(1, 10, parcel(1, planned=14))
+    told, brief = after([listed(5, (1, 2))], late)
+    (one,) = told["due"]
+    assert one["first_due"] == (NOW + timedelta(days=2)).isoformat() and "bring" not in one and told["first"] == "send_first"
+    assert "1 order was promised for an earlier date before. It counts by that one later." in brief["limits"]
+    (one,) = after([listed(5, (1, 10))], late)[0]["due"]
+    assert "first_due" not in one and one["bring"]["delivery"] == "1"
+    assert "bring" not in after([listed(5, (1, 10), ordered=3)], late)[0]["due"][0]  # Less than was first listed: it couldn't be told how that went.
+
+
+@pytest.mark.parametrize("o", [
+    order(1, 10, parcel(1, planned=10.5)), order(1, -1, parcel(1, planned=4)), order(1, 10, parcel(1, "confirmed", item(10, "confirmed"), planned=14)),
+    order(1, 10, parcel(1, "assigned", item(10), item(11, "partially_available"), planned=14)), order(1, 10, parcel(1, planned=14), parcel(2, planned=14)),
+    order(1, 10, parcel(1, planned=14), parcel(2, "waiting", way="internal")), order(1, 10, parcel(1, planned=14, way="dropship")), order(1, 10, parcel(1)),
+    order(1, 10, parcel(1, planned=14), left=[(5, 0)]), order(1, 10, parcel(1, planned=14), left=[(1, 0)]), order(1, 10, parcel(1, "assigned", item(10, product=7), planned=14), left=[(2, 0)]),
+], ids=["a-day-is-fine", "its-date-has-come", "no-goods", "some-goods", "two-deliveries", "picking-first", "the-supplier-sends-it", "no-date", "more-is-ordered", "less-is-ordered", "something-else-is-ordered"])
+def test_only_a_delivery_that_is_ready_and_planned_too_late_is_offered(o):
+    assert to_bring_forward(reads._odoo(o), NOW) is None
+
+
+def test_what_is_still_to_send_is_what_has_to_be_in_it():
+    two = order(1, 10, parcel(1, "done", item(10, "done", quantity=3), sent=-1), parcel(2, "assigned", item(20, quantity=0.1), item(21, quantity=0.2), planned=14), left=[(3.3, 3)])
+    assert to_bring_forward(reads._odoo(two), NOW) | {"planned": 0} == {"delivery": "2", "planned": 0, "ordered": "3.3", "goods": "0.1 Units of Product 1, 0.2 Units of Product 1"}
+    many = order(1, 10, parcel(1, "assigned", item(10, quantity=1234567.5), planned=14))
+    assert to_bring_forward(reads._odoo(many), NOW)["goods"] == "1234567.5 Units of Product 1"
+
+
+def test_checked_results_can_put_another_choice_first_and_it_says_so():
+    late, ready = order(1, 10, parcel(1, planned=14)), order(2, -3, parcel(2))
+
+    def told(results):
+        asked = []
+        found_ = investigate_deliveries([book(late, ready)], now=NOW, rank=lambda some: asked.append(some) or [{**o, "past_results_used": results} for o in sorted(some, key=lambda o: o["kind"] != "no_change" if results else -o["confidence"])])
+        assert {o["kind"]: o.get("play_key") for o in asked[0]} == {"no_change": None, "plan_earlier": "deliveries_plan_earlier", "send_first": None}
+        return found_, found(assess([book(late, ready)], now=NOW, deliveries=found_))["odoo:orders_at_risk"]["why"]
+
+    (usual, why), (changed, left) = told(False), told(True)
+    assert usual["first"] == "plan_earlier" and usual["models"][0]["changed"] is False and "can be asked for from here" in why
+    assert changed["first"] == "no_change" and changed["models"][0] == {"name": "recommendation_ranker", "state": "used", "changed": True, "why": "Results of earlier choices here, checked at their source, had a say."}
+    assert left.startswith("Earlier results here don't speak for stepping in, so leaving it comes first.") and "can be asked for from here" not in left

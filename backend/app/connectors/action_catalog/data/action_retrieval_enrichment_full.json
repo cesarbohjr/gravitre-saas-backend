@@ -9833,6 +9833,71 @@
         "operations"
       ]
     },
+    "odoo.sales.orders.sent_in_time": {
+      "examples": [
+        "did this Odoo order leave by its promised date",
+        "check whether an order went out on time in Odoo",
+        "Was this sales order sent late?",
+        "See if all of an order left by the date we promised",
+        "did order S00042 ship in time"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "odoo",
+        "sales",
+        "orders",
+        "sent_in_time"
+      ]
+    },
+    "odoo.deliveries.check_plan": {
+      "examples": [
+        "can this delivery be planned for its promised date in Odoo",
+        "check whether an Odoo delivery can go out earlier",
+        "See if an order has all its goods and is only planned too late",
+        "would moving this delivery forward work",
+        "Is anything stopping this Odoo transfer from being planned earlier?"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "odoo",
+        "deliveries",
+        "check_plan"
+      ]
+    },
+    "odoo.deliveries.get": {
+      "examples": [
+        "get an Odoo delivery by its id",
+        "look up one transfer in Odoo",
+        "When is this delivery planned in Odoo?",
+        "show the state of a stock transfer",
+        "Get delivery in Odoo"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "odoo",
+        "deliveries",
+        "get"
+      ]
+    },
+    "odoo.deliveries.plan_earlier": {
+      "examples": [
+        "plan an Odoo delivery for its promised date",
+        "bring a late delivery forward in Odoo",
+        "Mark this transfer as urgent and plan it for the date we promised",
+        "Can you reschedule this delivery so the order goes out on time?",
+        "move an Odoo delivery to an earlier date"
+      ],
+      "tags": [
+        "write",
+        "mutate",
+        "odoo",
+        "deliveries",
+        "plan_earlier"
+      ]
+    },
     "outlook.batch.send": {
       "examples": [
         "I need to batch send messages through Outlook.",

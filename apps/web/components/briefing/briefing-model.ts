@@ -228,9 +228,11 @@ function startOf(start: BusinessRecommendation["start"], sweep: string | undefin
   if (start?.waiting) return { waiting: start.waiting }
   if (start?.play && sweep) {
     const path = `/plays/${encodeURIComponent(start.play)}?briefing=${encodeURIComponent(sweep)}`
-    return start.item ? { path: `${path}&item=${encodeURIComponent(start.item)}`, label: `Ask for a follow-up with ${start.about || "this customer"}` } : { path, label: "Ask to move budget" }
+    if (!start.item) return { path, label: "Ask to move budget" }
+    const label = start.play === "deliveries_plan_earlier" ? `Ask to plan ${start.about ? `order ${start.about}` : "this order"} for its promised date` : `Ask for a follow-up with ${start.about || "this customer"}`
+    return { path: `${path}&item=${encodeURIComponent(start.item)}`, label }
   }
-  return start?.listing ? { path: `/marketplace/assets/${encodeURIComponent(start.listing)}`, label: start.listing.endsWith("renewals_follow_up") ? "Set up renewal follow-ups" : "Set up budget moves" } : null
+  return start?.listing ? { path: `/marketplace/assets/${encodeURIComponent(start.listing)}`, label: start.listing.endsWith("renewals_follow_up") ? "Set up renewal follow-ups" : start.listing.endsWith("deliveries_plan_earlier") ? "Set up earlier deliveries" : "Set up budget moves" } : null
 }
 
 function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story {
