@@ -3,7 +3,7 @@
 Part of Analyze my business. The order system says what was promised and when an order left; it doesn't say when it arrived. So an order can be
 shown to be late, and one that left in time is called just that. The promised dates are kept with the briefing: one moved later doesn't count.
 One thing can be done from here, with an approval: a delivery that has all its goods and is only planned too late can be planned for the promised date.
-The rest is advice. No app connected here can move stock between orders or agree a new date.
+The rest is advice. No app connected here can set stock aside, move it between orders or agree a new date.
 """
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ DEFINITION = {
     "unknown": "The order system doesn't show it any more, shows no goods or no date for them, goods came back or in, or less is ordered than when it was listed, so it can't be told.",
 }
 RANKER = "recommendation_ranker"
-NO_CHANGE, PLAN_EARLIER, SEND_FIRST, MOVE_STOCK, NEW_DATE, EARLIER_STEP = "no_change", "plan_earlier", "send_first", "move_stock", "new_date", "earlier_step"
+NO_CHANGE, PLAN_EARLIER, SEND_FIRST, FREE_STOCK, MOVE_STOCK, LOOK_AT_STOCK, NEW_DATE, EARLIER_STEP = "no_change", "plan_earlier", "send_first", "free_stock", "move_stock", "look_at_stock", "new_date", "earlier_step"
 PLAN_PLAY = "deliveries_plan_earlier"
-# What can go out as it is comes first, then what takes from another order, then finding out, then asking the customer to wait.
-_USUAL = {NO_CHANGE: 0.5, PLAN_EARLIER: 0.6, SEND_FIRST: 0.58, MOVE_STOCK: 0.56, EARLIER_STEP: 0.54, NEW_DATE: 0.52}
+# What can go out as it is comes first, then stock nobody has a claim on, then what takes from another order, then finding out, then asking the customer to wait.
+_USUAL = {NO_CHANGE: 0.5, PLAN_EARLIER: 0.6, SEND_FIRST: 0.58, FREE_STOCK: 0.57, MOVE_STOCK: 0.56, LOOK_AT_STOCK: 0.55, EARLIER_STEP: 0.54, NEW_DATE: 0.52}
 _REASONS = {"past": "past the promised date and not sent", "planned_late": "planned to leave after the promised date", "stock": "waiting for stock with the date close"}
 _TO_CUSTOMER = {"outgoing", "dropship"}
 
@@ -156,6 +156,40 @@ def _short(order: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]
     return [(d, i) for d in _open(order) for i in d["items"] if i["state"] in {"confirmed", "partially_available"}]
 
 
+def _from_free(risky: list[dict[str, Any]], connector: str) -> tuple[list[dict[str, Any]], set[str]]:
+    """Stock that is set aside for no one and would cover all an order here waits for, each line from one place: the same product, unit and company.
+    The order promised first is served first, and nothing is offered twice. Also names the orders it isn't offered to though some of all it waits for is free: it may be
+    spread over places, counted in another unit, or enough for what is missing, which can't be told from here."""
+    have: dict[tuple[Any, ...], dict[str, Any]] = {}
+    seen: set[tuple[Any, ...]] = set()
+    for o in risky:
+        mine: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for q in o["free"] or []:
+            key = (q["product"], q["unit"], q["company"], q["place"])
+            mine.setdefault(key, {"at": q["place_name"], "quantity": 0.0})["quantity"] += q["quantity"]  # One product can be there in several lots.
+        have |= {k: v for k, v in mine.items() if k not in seen}
+        seen |= set(mine)
+    found = []
+    for o in sorted(risky, key=lambda o: (o["promised"], o["id"])):
+        taken: dict[tuple[Any, ...], float] = {}
+        plan = []
+        for d, i in _short(o):
+            fits = next((k for k, v in sorted(have.items(), key=lambda kv: (kv[0][3] != d["place"], -kv[1]["quantity"])) if None not in k and k[:3] == (i["product"], i["unit"], d["company"])
+                         and v["quantity"] - taken.get(k, 0) >= i["quantity"] - 1e-6), None)
+            if fits is None:
+                plan = []
+                break
+            taken[fits] = taken.get(fits, 0) + i["quantity"]
+            plan.append({"product": i["product_name"], "quantity": i["quantity"], "at": have[fits]["at"], "at_most": i["state"] == "partially_available"})
+        if plan:
+            for k, n in taken.items():
+                have[k]["quantity"] -= n
+            found.append({"order": o["id"], "connector": connector, "name": o["name"], "goods": plan})
+    offered = {f["order"] for f in found}
+    left = {k[0] for k, v in have.items() if v["quantity"] > 1e-6} - {None}
+    return found, {o["id"] for o in risky if o["id"] not in offered and all(i["product"] in left for _, i in _short(o))}
+
+
 def _swaps(risky: list[dict[str, Any]], others: list[dict[str, Any]], connector: str) -> list[dict[str, Any]]:
     """Stock set aside for an order promised later that would cover all an order here waits for: the same product, unit and place. Each is offered once."""
     spare = [(o, d, i) for o in sorted(others, key=lambda o: o["promised"], reverse=True) for d in _open(o) for i in d["items"] if i["state"] == "assigned"]
@@ -192,7 +226,7 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
         return stopped(missing)
     partly = [r.label for r in books if not r.complete]
     text = [f"Only part of {name} was read, so more orders may be due or late." for name in partly]
-    until, due, swaps = now + timedelta(days=DUE_DAYS), [], []
+    until, due, swaps, free, some, unread = now + timedelta(days=DUE_DAYS), [], [], [], set(), []
     for r in books:
         waiting = [o for o in r.rows or [] if o["state"] == "confirmed" and _still_to_go(o) and o["promised"] <= until]
         told = []
@@ -214,7 +248,12 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
                              "part_ready": short and any(d["state"] == "assigned" for d in open_ones),
                              **({"bring": bring} if "planned_late" in reasons and not moved and not cut and (bring := to_bring_forward(o, now)) else {})}))
         # Two accounts stay apart: stock is never offered from one to the other.
-        swaps += _swaps([o for o, t in told if t["reasons"] and t["short"]], [o for o in r.rows or [] if o["state"] == "confirmed" and not any(t["id"] == o["id"] and t["reasons"] for _, t in told)], str(r.connector))
+        short_ones = [o for o, t in told if t["reasons"] and t["short"]]
+        unread += [o["free"] is None for o in short_ones]
+        covered, partly_free = _from_free(short_ones, str(r.connector))
+        free += covered
+        some |= {(str(r.connector), n) for n in partly_free}
+        swaps += _swaps([o for o in short_ones if o["id"] not in {c["order"] for c in covered}], [o for o in r.rows or [] if o["state"] == "confirmed" and not any(t["id"] == o["id"] and t["reasons"] for _, t in told)], str(r.connector))
         due += [t for _, t in told]
     due.sort(key=lambda d: (d["due"], d["id"]))
     risky = [d for d in due if d["reasons"]]
@@ -238,10 +277,11 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
     if changed := sum("first_due" in d for d in due):
         text.append(f"{count(changed, 'order')} {'was' if changed == 1 else 'were'} promised for an earlier date before. {'It counts' if changed == 1 else 'They count'} by that one later.")
 
+    nobodys = {(f["connector"], f["order"]) for f in free}
     movable = {(m["connector"], m["order"]) for m in swaps}
-    groups: dict[str, list[dict[str, Any]]] = {PLAN_EARLIER: [], SEND_FIRST: [], MOVE_STOCK: [], EARLIER_STEP: [], NEW_DATE: []}
+    groups: dict[str, list[dict[str, Any]]] = {PLAN_EARLIER: [], SEND_FIRST: [], FREE_STOCK: [], MOVE_STOCK: [], LOOK_AT_STOCK: [], EARLIER_STEP: [], NEW_DATE: []}
     for d in risky:
-        groups[PLAN_EARLIER if "bring" in d else SEND_FIRST if d["ready"] else EARLIER_STEP if not d["short"] else MOVE_STOCK if (d["connector"], d["id"]) in movable else NEW_DATE].append(d)
+        groups[PLAN_EARLIER if "bring" in d else SEND_FIRST if d["ready"] else EARLIER_STEP if not d["short"] else FREE_STOCK if (d["connector"], d["id"]) in nobodys else MOVE_STOCK if (d["connector"], d["id"]) in movable else LOOK_AT_STOCK if (d["connector"], d["id"]) in some else NEW_DATE].append(d)
     options = [{"kind": NO_CHANGE, "confidence": _USUAL[NO_CHANGE], "advice_only": False, "orders": []},
                *({"kind": k, "confidence": _USUAL[k], "advice_only": k != PLAN_EARLIER, **({"play_key": PLAN_PLAY} if k == PLAN_EARLIER else {}), "orders": [{"id": d["id"], "connector": d["connector"]} for d in some], "part_ready": sum(d["part_ready"] for d in some)} for k, some in groups.items() if some)]
     usual = max(options, key=lambda o: o["confidence"] if o["kind"] != NO_CHANGE or len(options) == 1 else 0)["kind"]
@@ -253,7 +293,7 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
     ahead = [d for d in due if not already_late(d, now)]  # One promised again after its date had passed is late already.
     goal = {"metric": "Orders sent in time", "baseline": 0, "target": len(ahead), "unit": "orders", "days": (moment(ahead[-1]["due"]) - now).days + 2} if risky and ahead else None  # type: ignore[operator]
     return {"state": "compared" if due else "none_due", "definition": DEFINITION, "from": now.isoformat(), "to": until.isoformat(), "due": due, "at_risk": len(risky), "last": last,
-            "options": options, "moves": swaps, "first": first, "goal": goal, "text": text,
+            "options": options, "moves": swaps, "free": free, "free_unread": "all" if unread and all(unread) else "some" if any(unread) else None, "first": first, "goal": goal, "text": text,
             "models": [{"name": RANKER, "state": "used" if past_results else "skipped", "changed": past_results and first != usual,
                         "why": "Results of earlier choices here, checked at their source, had a say." if past_results else
                         "There are too few checked results of earlier choices here, or their use isn't switched on." if groups[PLAN_EARLIER] else "Nothing here can carry these out, so there are no checked results for it to go by."}]}
@@ -266,21 +306,28 @@ def reasons_told(risky: list[dict[str, Any]]) -> str:
 def next_step(found: dict[str, Any]) -> str:
     """What could be done, for how many, each as advice."""
     size = {o["kind"]: len(o["orders"]) for o in found["options"]}
-    told, left = [], found["first"] == NO_CHANGE
+    told, left, unread = [], found["first"] == NO_CHANGE, found.get("free_unread")
     if here := size.get(PLAN_EARLIER, 0):
         told.append(f"{count(here, 'order')} {'has' if here == 1 else 'have'} all {'its' if here == 1 else 'their'} goods and {'is' if here == 1 else 'are'} only planned too late. {'It' if here == 1 else 'They'} could be planned for the promised date.")
     if n := size.get(SEND_FIRST, 0):
         told.append(f"{count(n, 'order')} {'is' if n == 1 else 'are'} ready for the next step and could go first.")
+    if n := size.get(FREE_STOCK, 0):
+        one = found["free"][0]["goods"][0]
+        told.append(f"{count(n, 'order')} could use stock that isn't set aside for anyone, such as {'up to ' if one['at_most'] else ''}{one['quantity']:g} of {one['product']} in {one['at']} for {found['free'][0]['name']}. "
+                    "Someone would have to set it aside, and bring it over first if it's kept elsewhere.")
     if n := size.get(MOVE_STOCK, 0):
         one = found["moves"][0]["moves"][0]
         told.append(f"{count(n, 'order')} could use stock set aside for a later one, such as {'up to ' if one['at_most'] else ''}{one['quantity']:g} of {one['product']} from {one['from_name']} "
                     f"for {found['moves'][0]['name']}. That may make the later one late.")
+    if n := size.get(LOOK_AT_STOCK, 0):
+        told.append(f"For {count(n, 'order')} there is some free stock, but no one place shows enough of it in the same unit and company. It may be spread out, or enough for what is still missing. Look there before agreeing a new date.")
     if n := size.get(EARLIER_STEP, 0):
         told.append(f"{count(n, 'order')} {'waits' if n == 1 else 'wait'} for an earlier step, such as picking, or {'has' if n == 1 else 'have'} no delivery planned. Look there first.")
     if n := size.get(NEW_DATE, 0):
-        told.append(f"For {count(n, 'order')} no later order has stock set aside that would cover {'it' if n == 1 else 'them'}, so you could agree a new date with the customer.")
+        none = "no later order has stock set aside that" if unread else "no free stock and no later order's stock"
+        told.append(f"For {count(n, 'order')} {none} would cover {'it' if n == 1 else 'them'}, so you could agree a new date with the customer.")
     if n := sum(o.get("part_ready", 0) for o in found["options"]):
         told.append(f"{count(n, 'order')} {'has' if n == 1 else 'have'} a part that could go now.")
-    return " ".join([*(["Earlier results here don't speak for stepping in, so leaving it comes first."] if left else []), *told, "Stock that isn't set aside, and what each choice costs, aren't read here.",
+    return " ".join([*(["Earlier results here don't speak for stepping in, so leaving it comes first."] if left else []), *told, *([f"Stock that isn't set aside couldn't be read{' for some of them' if unread == 'some' else ''}."] if unread else []), "What each choice costs isn't known here.",
                      *(["Planning a delivery earlier can be asked for from here, and is approved first."] if here and not left else []),
                      *([f"{'The rest' if here else 'This'} is advice: Gravitre can't carry it out in this app."] if not here or any(k != PLAN_EARLIER and n for k, n in size.items()) else [])])

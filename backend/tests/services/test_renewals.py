@@ -105,9 +105,9 @@ def test_the_choices_are_named_and_need_their_apps(monkeypatch):
     for plans, bills, tickets, first in (([plan(1, 5)], [bill(1, "cus_1", -4)], [], "outreach"), ([plan(1, 5)], [], [ticket(1, -9, "a@cus1.example")], "follow_up"), ([plan(1, 5)], [], [], "no_change"),
                                          ([plan(1, 5, cancel_at_period_end=True)], [], [], "follow_up")):
         told, _ = look(monkeypatch, plans, bills, tickets)
-        assert told["first"] == first and {o["play_key"] for o in told["options"]} == {"renewals_no_change", "renewals_follow_up", "churn-risk-intervention"}
+        assert told["first"] == first and {o["play_key"] for o in told["options"]} == {"renewals_no_change", "renewals_follow_up", "churn-risk-intervention", "renewals_escalate"}
     told, brief = look(monkeypatch, [plan(1, 5, cancel_at_period_end=True)], connected={"stripe"})
-    assert [o["advice_only"] for o in told["options"]] == [False, True, True] and told["goal"] is None  # The only one due has already decided.
+    assert [o["advice_only"] for o in told["options"]] == [False, True, True, True] and told["goal"] is None  # The only one due has already decided.
     assert found(brief)["stripe:renewals_at_risk"]["goal"] is None
     assert [(m["name"], m["state"]) for m in told["models"]] == [("churn_risk_scorer", "skipped"), ("recommendation_ranker", "skipped")]
 
@@ -117,6 +117,30 @@ def test_writing_to_them_is_not_about_a_payment_nobody_owes_and_says_who_can_sen
 
     assert why().startswith("You could write to them. ") and "payment" not in why() and "can't write to them" not in why()
     assert "No app that could send it is connected, so Gravitre can't write to them for you." in why(connected={"stripe"})
+
+
+def test_an_old_problem_with_a_second_sign_is_for_someone_senior_and_only_advice(monkeypatch):
+    plans = [plan(1, 5, cancel_at_period_end=True), plan(2, 6), plan(3, 7), plan(4, 8)]
+    told, brief = look(monkeypatch, plans, [bill(1, "cus_2", -4)], [ticket(1, -9, "a@cus1.example"), ticket(2, -9, "a@cus2.example"), ticket(3, -9, "a@cus3.example")])
+    why = found(brief)["stripe:renewals_at_risk"]["why"]
+    assert told["first"] == "escalate" and {o["kind"]: o["advice_only"] for o in told["options"]} == {"no_change": False, "follow_up": False, "outreach": False, "escalate": True}
+    assert why.startswith("Someone senior could step in for Company cus_1, Company cus_2: a ticket has been open for over a week, and they are also leaving or behind on a payment. ") and "cus_3" not in why and "Gravitre can't step in for you" in why
+    # One sign alone isn't for them, and checked results can still put something else first.
+    assert look(monkeypatch, plans[2:], [bill(1, "cus_4", -4)], [ticket(3, -9, "a@cus3.example")])[0]["first"] == "follow_up"
+    assert look(monkeypatch, plans, [bill(1, "cus_2", -4)], [ticket(2, -9, "a@cus2.example")], ranker=Ranker("follow_up"))[0]["first"] == "follow_up"
+
+
+def test_customers_who_may_be_one_company_are_said_and_still_counted_apart(monkeypatch):
+    plans = [plan(n, 4 + n) for n in range(1, 7)]
+    for p, mail in zip(plans, ("one@acme.example", "two@acme.example", "me@gmail.com", "me@gmail.com", "you@gmail.com", "them@other.example"), strict=True):
+        p["customer"]["email"] = mail
+    told, _ = look(monkeypatch, plans)
+    said = [x for x in told["text"] if "may be one company" in x]
+    assert said == [f"Company cus_{a}, Company cus_{b} share a billing email or its domain, so they may be one company. Each is counted here." for a, b in ((1, 2), (3, 4))]
+    assert len(told["due"]) == 6 and "@" not in json.dumps(told)
+    # Only one of them due: nobody is counted twice, so nothing is said.
+    plans[1] = plan(2, 60) | {"customer": plans[1]["customer"]}
+    assert [x for x in look(monkeypatch, plans)[0]["text"] if "may be one company" in x] == said[1:]
 
 
 def test_checked_results_can_change_what_comes_first(monkeypatch):

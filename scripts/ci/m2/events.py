@@ -1298,7 +1298,10 @@ def renewals(result: dict) -> None:
         when = lambda days: days if days is False else datetime.fromtimestamp(at(days), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
         return {"sale.order": [{"id": n, "name": f"S{n}", "partner_id": [n, f"Customer {n}"], "amount_total": 100, "currency_id": [1, "USD"], "state": "sale", "date_order": when(-50), "commitment_date": when(promised), "picking_ids": [n]} for n, promised, *_ in each],
                 "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_id": [1, "Desk"], "product_uom_qty": many, "qty_delivered": many if state == "done" else 0, "qty_delivered_method": "stock_move"} for n, _, state, _, many in each],
-                "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(promised), "date_done": when(sent), "location_id": [8, "Stock"], "picking_type_code": "outgoing"} for n, promised, state, sent, _ in each],
+                "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(promised), "date_done": when(sent), "location_id": [8, "Stock"], "company_id": [1, "Synthetic"], "picking_type_code": "outgoing"} for n, promised, state, sent, _ in each],
+                # Five on the shelf with three set aside, and ten that are a customer's own.
+                "stock.quant": [{"id": n, "product_id": [1, "Desk"], "product_uom_id": [1, "Units"], "location_id": [9, "WH/Stock/Shelf"], "location_id.usage": "internal", "company_id": [1, "Synthetic"], "owner_id": whose, "quantity": many, "reserved_quantity": aside}
+                                for n, whose, many, aside in ((1, False, 5, 3), (2, [4, "Customer 4"], 10, 0))],
                 "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": many, "product_uom": [1, "Units"], "state": state} for n, _, state, _, many in each]}
 
     app = lambda plans, bills=(), **there: j.http.post(f"{j.STUB}/_m2/business", json={  # noqa: E731
@@ -1342,7 +1345,7 @@ def renewals(result: dict) -> None:
             == {"renewed": 2, "ended": 1, "pending": 1, "unknown": 1, "total": 5, "how": "same_customers"} and figure(later, "renewed") == 0.4, later["renewals"]["last"])
     to_send = first["deliveries"]
     j.check("promised_orders_that_may_be_late_are_named_with_what_could_be_done", {d["id"]: d["reasons"] for d in to_send["due"]} == {"1": ["stock"], "2": [], "3": []} and next(m["value"] for m in first["metrics"] if m["id"] == "odoo:orders_due") == 3
-            and [(s["name"], s["moves"][0]["from_name"]) for s in to_send["moves"]] == [("S1", "S2")] and to_send["first"] == "move_stock" and {verb for name, verb, _ in asked if name == "odoo"} == {"search_read"}, to_send)
+            and [(s["name"], s["goods"]) for s in to_send["free"]] == [("S1", [{"product": "Desk", "quantity": 2, "at": "WH/Stock/Shelf", "at_most": False}])] and not to_send["moves"] and to_send["first"] == "free_stock" and {verb for name, verb, _ in asked if name == "odoo"} == {"search_read"}, to_send)
     j.check("an_order_is_late_by_the_date_first_promised_though_it_was_moved", {k: later["deliveries"]["last"][k] for k in ("in_time", "late", "counted", "how")}
             == {"in_time": 1, "late": 2, "counted": 3, "how": "same_orders"}, later["deliveries"]["last"])
     j.check("renewals_are_not_guessed_when_billing_does_not_answer", seen["billing_silent"]["status"] == "partial" and seen["billing_silent"]["renewals"]["state"] == "couldnt_check"
@@ -1545,8 +1548,9 @@ def brought_forward(result: dict, env: dict) -> None:
         j.http.post(f"{j.STUB}/_m2/business", json={"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": [], "invoices": []}, "down": [], "slow": 0, "written": [], **more, "odoo": {
             "sale.order": [{"id": n, "name": f"S{n}", "partner_id": [n, f"Customer {n}"], "amount_total": 100, "currency_id": [1, "USD"], "state": "sale", "date_order": when(-50), "commitment_date": when(promised), "picking_ids": [n]} for n, promised, *_ in each],
             "sale.order.line": [{"id": n, "order_id": [n, f"S{n}"], "product_id": [1, "Desk"], "product_uom_qty": 2, "qty_delivered": sent(state), "qty_delivered_method": "stock_move"} for n, _, state, *_ in each],
-            "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(planned), "date_done": when(left), "location_id": [8, "Stock"], "picking_type_code": "outgoing", "priority": "0"} for n, _, state, planned, left in each],
-            "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": 2, "product_uom": [1, "Units"], "state": state} for n, _, state, *_ in each]}})
+            "stock.picking": [{"id": n, "name": f"OUT{n}", "state": state, "scheduled_date": when(planned), "date_done": when(left), "location_id": [8, "Stock"], "company_id": [1, "Synthetic"], "picking_type_code": "outgoing", "priority": "0"} for n, _, state, planned, left in each],
+            "stock.move": [{"id": n, "picking_id": [n, "OUT"], "product_id": [1, "Desk"], "product_uom_qty": 2, "product_uom": [1, "Units"], "state": state} for n, _, state, *_ in each],
+            "stock.quant": []}})
 
     held = lambda: j.http.get(f"{j.STUB}/_m2/business").json()  # noqa: E731
     python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731

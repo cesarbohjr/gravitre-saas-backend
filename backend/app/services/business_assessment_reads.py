@@ -173,8 +173,12 @@ def _odoo(o: dict[str, Any]) -> dict[str, Any] | None:
                   "quantity": number(i.get("product_uom_qty")), "state": str(i.get("state"))} for i in d.get("items") or []]
         if not d.get("state") or any(i["quantity"] is None for i in items):
             return None
-        deliveries.append({"id": str(d.get("id")), "state": str(d["state"]), "way": str(d.get("picking_type_code")), "planned": moment(d.get("scheduled_date") or None), "sent": moment(d.get("date_done") or None), "place": _pair(d.get("location_id")), "items": items})
-    return {"id": str(o["id"]), "name": o.get("name") or str(o["id"]), "customer": _pair(o.get("partner_id"), 1), "amount": number(o.get("amount_total")), "currency": _currency(_pair(o.get("currency_id"), 1)),
+        deliveries.append({"id": str(d.get("id")), "state": str(d["state"]), "way": str(d.get("picking_type_code")), "planned": moment(d.get("scheduled_date") or None), "sent": moment(d.get("date_done") or None), "place": _pair(d.get("location_id")), "company": _pair(d.get("company_id")), "items": items})
+    free = None  # Not asked, or couldn't be read.
+    if isinstance(o.get("free"), list):
+        free = [{"product": _pair(q.get("product_id")), "unit": _pair(q.get("product_uom_id")), "place": _pair(q.get("location_id")), "place_name": str(_pair(q.get("location_id"), 1) or "stock"),
+                 "company": _pair(q.get("company_id")), "quantity": had - kept} for q in o["free"] if (had := number(q.get("quantity"))) is not None and (kept := number(q.get("reserved_quantity"))) is not None]
+    return {"id": str(o["id"]), "name": o.get("name") or str(o["id"]), "free": free, "customer": _pair(o.get("partner_id"), 1), "amount": number(o.get("amount_total")), "currency": _currency(_pair(o.get("currency_id"), 1)),
             "state": state, "promised": promised, "created": moment(o.get("date_order") or None), "deliveries": deliveries, "ordered": sum(wanted for wanted, _ in goods), "to_send": to_send,  # type: ignore[misc]
             "left": None if not any(wanted > 0 for wanted, _ in goods) else "all" if all(sent >= wanted for wanted, sent in goods) else "some" if any(sent > 0 for _, sent in goods) else "none"}  # type: ignore[operator]
 

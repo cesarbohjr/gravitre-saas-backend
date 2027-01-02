@@ -5,6 +5,7 @@ import json
 from datetime import timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.connectors import odoo
@@ -24,7 +25,11 @@ def item(n, state="assigned", *, product=1, quantity=2, unit=1):
 
 def parcel(n, state="assigned", *items, planned=None, sent=None, place=8, way="outgoing"):
     return {"picking_type_code": way, "id": n, "name": f"OUT/{n}", "state": state, "scheduled_date": at(planned) if planned is not None else False, "date_done": at(sent) if sent is not None else False,
-            "location_id": [place, "Stock"], "items": list(items) or [item(n * 10, "done" if state == "done" else "assigned")]}
+            "location_id": [place, "Stock"], "company_id": [1, "Us"], "items": list(items) or [item(n * 10, "done" if state == "done" else "assigned")]}
+
+
+def stock(quantity, *, aside=0, product=1, unit=1, place=9, company=1):
+    return {"product_id": [product, f"Product {product}"], "product_uom_id": [unit, "Units"], "location_id": [place, f"Shelf {place}"], "company_id": [company, "Us"] if company else False, "quantity": quantity, "reserved_quantity": aside}
 
 
 def order(n, promised, *parcels, state="sale", left=None):
@@ -81,6 +86,82 @@ def test_stock_is_offered_only_where_it_covers_the_order_and_once():
     assert investigate_deliveries(apart, now=NOW)["moves"] == []  # Another account's stock.
 
 
+def test_free_stock_is_offered_only_where_it_is_really_free_and_once():
+    short = lambda n=1, promised=2, quantity=3, **more: order(n, promised, parcel(n, "confirmed", item(n * 10, "confirmed", quantity=quantity, **more)))  # noqa: E731
+
+    def offered(*orders, free):
+        return [(f["name"], [(g["quantity"], g["product"], g["at"]) for g in f["goods"]]) for f in look(*({**o, "free": free} for o in orders))[0]["free"]] 
+
+    assert offered(short(), free=[stock(5, aside=2)]) == [("S001", [(3.0, "Product 1", "Shelf 9")])]
+    for free in ([stock(5, aside=3)], [stock(5, product=2)], [stock(5, unit=2)], [stock(5, company=2)], [stock(5, company=None)], [], [stock(2), stock(2, place=7)], None):
+        assert offered(short(), free=free) == []
+    assert offered(short(), free=[stock(2), stock(1)]) == [("S001", [(3.0, "Product 1", "Shelf 9")])]  # Two lots in one place.
+    assert offered(short(), free=[stock(9), stock(3, place=8)])[0][1][0][2] == "Shelf 8"  # Where the delivery leaves from.
+    # The one promised first gets it, once, and half an order doesn't leave.
+    assert [n for n, _ in offered(short(1, 4), short(2, 2), free=[stock(5)])] == ["S002"] and len(offered(short(1, 4), short(2, 2), free=[stock(6)])) == 2
+    both = order(1, 2, parcel(1, "confirmed", item(10, "confirmed", quantity=3), item(11, "confirmed", quantity=3)))
+    assert offered(both, free=[stock(5)]) == [] and len(offered(both, free=[stock(6)])[0][1]) == 2
+
+
+def test_free_stock_goes_before_another_orders_and_what_was_not_read_is_said():
+    short, later = order(4, 5, parcel(4, "confirmed", item(40, "confirmed", quantity=3))), order(2, 20, parcel(2, "assigned", item(20, quantity=3)))
+    told, brief = look({**short, "free": [stock(3)]}, later)
+    why = found(brief)["odoo:orders_at_risk"]["why"]
+    assert told["first"] == "free_stock" and told["moves"] == [] and [(o["kind"], o["advice_only"]) for o in told["options"]] == [("no_change", False), ("free_stock", True)]
+    assert why.startswith("1 order could use stock that isn't set aside for anyone, such as 3 of Product 1 in Shelf 9 for S004. ") and "What each choice costs isn't known here." in why and "couldn't be read" not in why
+    none = look({**short, "free": []})[1]
+    assert "For 1 order no free stock and no later order's stock would cover it, so you could agree a new date" in found(none)["odoo:orders_at_risk"]["why"]
+    told, brief = look({**short, "free": None}, later)
+    assert told["first"] == "move_stock" and "Stock that isn't set aside couldn't be read" in found(brief)["odoo:orders_at_risk"]["why"]
+
+
+@pytest.mark.parametrize(("line", "free"), [
+    (item(40, "confirmed", quantity=3), [stock(2), stock(2, place=7)]), (item(40, "partially_available", quantity=10), [stock(5)]), (item(40, "confirmed", quantity=2, unit=12), [stock(100)])])
+def test_free_stock_that_may_be_enough_is_looked_at_before_a_new_date(line, free):
+    told, brief = look({**order(4, 5, parcel(4, "confirmed", line)), "free": free})
+    why = found(brief)["odoo:orders_at_risk"]["why"]
+    assert told["first"] == "look_at_stock" and told["free"] == [] and [(o["kind"], o["advice_only"]) for o in told["options"]] == [("no_change", False), ("look_at_stock", True)]
+    assert why.startswith("For 1 order there is some free stock, but no one place shows enough of it in the same unit and company.") and "no free stock" not in why and "you could agree a new date" not in why
+
+
+def test_free_stock_of_only_one_of_two_products_does_not_help():
+    both = order(4, 5, parcel(4, "confirmed", item(40, "confirmed", quantity=3), item(41, "confirmed", product=2, quantity=3)))
+    told, brief = look({**both, "free": [stock(100)]})
+    assert told["first"] == "new_date" and "no free stock and no later order's stock would cover it" in found(brief)["odoo:orders_at_risk"]["why"]
+
+
+def test_stock_already_offered_to_another_order_is_not_free_any_more_and_a_part_that_was_not_read_is_said():
+    short = lambda n, promised: order(n, promised, parcel(n, "confirmed", item(n * 10, "confirmed", quantity=3)))  # noqa: E731
+    told, _ = look({**short(1, 2), "free": [stock(3)]}, {**short(2, 4), "free": [stock(3)]})
+    assert {o["kind"]: [x["id"] for x in o["orders"]] for o in told["options"]} == {"no_change": [], "free_stock": ["1"], "new_date": ["2"]}
+    told, brief = look({**short(1, 2), "free": [stock(3)]}, {**short(2, 4), "free": None})
+    assert told["free_unread"] == "some" and "Stock that isn't set aside couldn't be read for some of them." in found(brief)["odoo:orders_at_risk"]["why"]
+
+
+@pytest.mark.parametrize("failure", [odoo.OdooAPIError("Access Denied"), httpx.ReadTimeout("slow"), httpx.ConnectError("gone"), ValueError("not JSON")])
+def test_free_stock_is_asked_for_only_where_an_order_waits_and_its_refusal_costs_only_that(monkeypatch, failure):
+    asked, rows = [], {"sale.order": [{**order(n, 5), "picking_ids": [n]} for n in (1, 2)], "sale.order.line": [], "stock.picking": [parcel(1, "confirmed"), parcel(2)],
+                       "stock.move": [{**item(10, "confirmed", product=5), "picking_id": [1, "OUT"]}, {**item(20), "picking_id": [2, "OUT"]}]}
+
+    def answer(_base, _service, _method, args):
+        asked.append((args[3], args[5][0]))
+        if args[3] == "stock.quant" and rows.get("stock.quant") is None:
+            raise failure
+        return rows[args[3]]
+
+    monkeypatch.setattr(odoo, "_jsonrpc", answer)
+    read = lambda **more: odoo.list_promised_orders("https://x.odoo.test", "db", 7, "key", **more)["orders"]  # noqa: E731
+    week = {"promised_from": "2027-01-01", "promised_to": "2027-01-31"}
+    assert [o.get("free", "-") for o in read(**week)] == [None, "-"]
+    rows["stock.quant"] = [stock(3, product=5)]
+    assert [o.get("free", "-") for o in read(**week)] == [rows["stock.quant"], "-"]
+    assert asked[-1] == ("stock.quant", [["product_id", "in", [5]], ["location_id.usage", "=", "internal"], ["owner_id", "=", False]])
+    asked.clear()
+    assert read(order_id=1) and "stock.quant" not in [m for m, _ in asked]  # Looking at one order again doesn't ask.
+    rows["stock.move"][0]["state"] = "assigned"
+    assert read(**week) and "stock.quant" not in [m for m, _ in asked]
+
+
 def test_what_is_put_first_and_that_all_of_it_is_advice():
     ready, short, later = order(1, -3, parcel(1)), order(4, 5, parcel(4, "confirmed", item(40, "confirmed", quantity=3))), order(2, 20, parcel(2, "assigned", item(20, quantity=3)))
     kinds = lambda *orders: (lambda t: (t["first"], [(o["kind"], o["advice_only"], [x["id"] for x in o["orders"]]) for o in t["options"]]))(look(*orders)[0])  # noqa: E731
@@ -95,7 +176,7 @@ def test_each_kind_of_waiting_gets_its_own_words():
     step = order(1, -3, parcel(1, "waiting", item(10, "waiting")), parcel(2, "confirmed", item(20, "waiting"), way="internal"))
     assert say(step).startswith("1 order waits for an earlier step, such as picking, or has no delivery planned.") and "stock set aside" not in say(step)
     half = order(1, -3, parcel(1, "assigned"), parcel(2, "confirmed", item(20, "confirmed", product=5)))
-    assert "For 1 order no later order has stock set aside that would cover it" in say(half) and "1 order has a part that could go now." in say(half)
+    assert "For 1 order no later order has stock set aside that would cover it" in say(half) and "couldn't be read" in say(half) and "1 order has a part that could go now." in say(half)
     some = order(1, 2, parcel(1, "confirmed", item(10, "partially_available", quantity=10)))
     assert "up to 10 of Product 1" in say(some, order(2, 20, parcel(2, "assigned", item(20, quantity=10))))
 

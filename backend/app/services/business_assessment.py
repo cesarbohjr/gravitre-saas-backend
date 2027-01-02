@@ -663,13 +663,14 @@ def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> N
 _NEXT_STEP = {
     "follow_up": "Someone could look at each one before its date. You can also write to them, or leave it.",
     "outreach": "You could write to them. Someone can also look at each one first, or you can leave it.",
+    "escalate": "You can also have whoever looks after them do it, write to them, or leave it. Gravitre can't step in for you.",
     "no_change": "Earlier results here don't speak for stepping in, so leaving it comes first.",
 }
 
 
 def _renewals(w: _Work, readings: list[Reading], renewals: dict[str, Any]) -> None:
     """What ``renewals`` found, as figures and a finding like any other."""
-    from app.services.renewals import reasons_told
+    from app.services.renewals import pressing, reasons_told
 
     plans = [r for r in readings if r.kind == "subscriptions"]
     r, due, risky, last = plans[0], renewals["due"], [d for d in renewals["due"] if d["reasons"]], renewals["last"]
@@ -689,9 +690,13 @@ def _renewals(w: _Work, readings: list[Reading], renewals: dict[str, Any]) -> No
     until = _day(moment(due[-1]["due"]), w.now)  # type: ignore[arg-type]
     by_hand = next((o["advice_only"] for o in renewals["options"] if o["kind"] == renewals["first"]), False)
     written = " No app that could send it is connected, so Gravitre can't write to them for you." if renewals["first"] == "outreach" and by_hand else ""
+    step_in = ""
+    if renewals["first"] == "escalate" and (most := pressing(risky)):
+        rest = f" and {len(most) - 3} more" if len(most) > 3 else ""
+        step_in = f"Someone senior could step in for {', '.join(d['name'] for d in most[:3])}{rest}: a ticket has been open for over a week, and {'they are' if len(most) > 1 else 'the customer is'} also leaving or behind on a payment. "
     w.finding(r, "renewals_at_risk", "risk", f"{len(risky)} of {count(len(due), 'customer')} due to renew {'needs' if len(risky) == 1 else 'need'} a look",
               f"{_first_up(reasons_told(risky))}. The first is due {_day(moment(risky[0]['due']), w.now)}.",  # type: ignore[arg-type]
-              _NEXT_STEP[renewals["first"]] + written + " These signs don't prove anyone will leave.", metrics=[m], urgency=3 if (moment(risky[0]["due"]) - w.now).days <= 7 else 2,  # type: ignore[operator]
+              step_in + _NEXT_STEP[renewals["first"]] + written + " These signs don't prove anyone will leave.", metrics=[m], urgency=3 if (moment(risky[0]["due"]) - w.now).days <= 7 else 2,  # type: ignore[operator]
               records=_shown([{**d, "due": moment(d["due"])} for d in risky], value="amount"), size=len(risky) / len(due), part=part, short="customers who may not renew", noun="customer", order="Soonest first",
               areas=["customers", "finance"] if any(x.area == "finance" for x in others) else None, sources=[*(x.label for x in plans), *(x.label for x in others)],
               chart=_share(len(risky), len(due), "customers due to renew", ("Need a look", "The others")),

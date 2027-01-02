@@ -70,7 +70,7 @@ NOTION: dict = {"gone": [], "lists": {"d1": ["n2"]}, "pages": {"n1": ["Spring ca
 TICKETS: dict = {"gone": {}, "solved": {"501": ["Parcel arrived open", "Crimson seals mean the parcel was opened and may be sent back free"]}}
 SINCE = datetime.now(timezone.utc).isoformat()
 # What a whole company's apps answer when everything is asked for: deals, opportunities, tickets. "down": the ones that don't answer.
-BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": [], "invoices": []}, "odoo": {"sale.order": [], "sale.order.line": [], "stock.picking": [], "stock.move": []}, "down": [], "slow": 0, "asked": []}
+BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": [], "invoices": []}, "odoo": {"sale.order": [], "sale.order.line": [], "stock.picking": [], "stock.move": [], "stock.quant": []}, "down": [], "slow": 0, "asked": []}
 ADS: dict = {"campaigns": {}, "days": [], "moved": []}  # Campaigns by number, with their daily budgets; what each spent per day; each change asked for.
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 

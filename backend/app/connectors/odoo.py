@@ -186,7 +186,8 @@ def list_promised_orders(
     limit: int = 100,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Orders with a promised date in the window, or the one named, each with how much of it was delivered, and its deliveries with what is in them. Reads only."""
+    """Orders with a promised date in the window, or the one named, each with how much of it was delivered, and its deliveries with what is in them. Reads only.
+    In a window, an order that waits for goods also has ``free``: the stock of them that is nobody's yet, or None when that couldn't be read."""
 
     def read(model: str, domain: list[Any], fields: list[str], **more: Any) -> list[dict[str, Any]]:
         return execute_kw(base_url, database, uid, api_key, model, "search_read", [domain], {"fields": fields, "order": "id", **more}) or []
@@ -200,7 +201,7 @@ def list_promised_orders(
     ) if orders else []
     ids = sorted({i for o in orders for i in o.get("picking_ids") or []})
     deliveries = read(
-        "stock.picking", [["id", "in", ids]], ["id", "name", "state", "picking_type_code", "scheduled_date", "date_done", "location_id"]
+        "stock.picking", [["id", "in", ids]], ["id", "name", "state", "picking_type_code", "scheduled_date", "date_done", "location_id", "company_id"]
     ) if ids else []
     items = read(
         "stock.move", [["picking_id", "in", [d["id"] for d in deliveries]]], ["id", "picking_id", "product_id", "product_uom_qty", "product_uom", "state"]
@@ -212,8 +213,19 @@ def list_promised_orders(
     for line in lines:
         goods.setdefault((line.get("order_id") or [None])[0], []).append(line)
     known = {d["id"]: {**d, "items": inside.get(d["id"], [])} for d in deliveries}
+    waits = {o["id"]: {(i.get("product_id") or [None])[0] for n in o.get("picking_ids") or [] for i in inside.get(n, []) if i.get("state") in ("confirmed", "partially_available")} - {None}
+             for o in orders if order_id is None and o.get("state") != "cancel"}
+    free: list[dict[str, Any]] | None = []
+    if wanted := sorted(set().union(*waits.values())):
+        try:
+            # What belongs to someone else, such as a customer's own goods kept here, isn't stock to send.
+            free = read("stock.quant", [["product_id", "in", wanted], ["location_id.usage", "=", "internal"], ["owner_id", "=", False]],
+                        ["id", "product_id", "product_uom_id", "location_id", "company_id", "quantity", "reserved_quantity"])
+        except (OdooAPIError, httpx.HTTPError, ValueError):
+            free = None  # Refused, too slow or not an answer: the orders still stand.
     return {
-        "orders": [{**o, "goods": goods.get(o["id"], []), "deliveries": [known[i] for i in dict.fromkeys(o.get("picking_ids") or []) if i in known]} for o in orders],
+        "orders": [{**o, "goods": goods.get(o["id"], []), "deliveries": [known[i] for i in dict.fromkeys(o.get("picking_ids") or []) if i in known],
+                    **({"free": None if free is None else [q for q in free if (q.get("product_id") or [None])[0] in waits[o["id"]]]} if waits.get(o["id"]) else {})} for o in orders],
         "next_offset": offset + len(orders) if len(orders) >= limit else None,
     }
 

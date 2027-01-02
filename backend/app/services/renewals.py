@@ -26,9 +26,9 @@ DEFINITION = {
     "unknown": "Billing doesn't have it any more, its date was moved, another plan took its place, or no invoice shows, so it can't be told.",
 }
 RANKER, CHURN = "recommendation_ranker", "churn_risk_scorer"
-NO_CHANGE, FOLLOW_UP, OUTREACH = "no_change", "follow_up", "outreach"
+NO_CHANGE, FOLLOW_UP, OUTREACH, ESCALATE = "no_change", "follow_up", "outreach", "escalate"
 FOLLOW_UP_PLAY = "renewals_follow_up"
-PLAYS = {NO_CHANGE: "renewals_no_change", FOLLOW_UP: FOLLOW_UP_PLAY, OUTREACH: "churn-risk-intervention"}
+PLAYS = {NO_CHANGE: "renewals_no_change", FOLLOW_UP: FOLLOW_UP_PLAY, OUTREACH: "churn-risk-intervention", ESCALATE: "renewals_escalate"}  # Nothing here escalates for anyone: that one is always advice.
 MAX_LOOKED_UP = 10
 # Mail anyone can have, whatever follows the name: yahoo.com and yahoo.co.uk. Leaving out a company that has such a name costs a match, not a mistake.
 _ANYONES = set("""gmail googlemail outlook hotmail live msn yahoo ymail rocketmail icloud me mac aol aim proton protonmail pm gmx web mail email fastmail hey duck tuta tutanota zoho yandex inbox
@@ -158,14 +158,34 @@ def results_told(ranked: list[dict[str, Any]], words: dict[str, str]) -> str:
     return "".join(f" {done['worked']} of {done['checked']} {words[o['kind']]}." for o in ranked if (done := o.get("past_results")) and o["kind"] in words)
 
 
+def pressing(listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Customers with an old open problem who are also leaving or haven't paid. One reason alone is for whoever looks after them."""
+    return [d for d in listed if "waiting" in d["reasons"] and len(d["reasons"]) > 1]
+
+
+def _maybe_one(due: list[dict[str, Any]], accounts: dict[tuple[str, str], list[dict[str, Any]]]) -> list[list[str]]:
+    """Customers due who share a billing email, or a company's own domain. They may be one company, or one bookkeeper's, so they are told apart and not merged."""
+    groups: list[tuple[set[str], list[str]]] = []
+    for d in due:
+        mail = {s["email"] for s in accounts[(d["connector"], d["id"])] if s.get("email")}
+        keys, names = mail | {"@" + _domain(m) for m in mail if not _anyones(m)}, [d["name"]]
+        for g in [g for g in groups if g[0] & keys]:
+            groups.remove(g)
+            keys, names = keys | g[0], g[1] + names
+        groups.append((keys, names))
+    return [names for _, names in groups if len(names) > 1]
+
+
 def _options(risky: list[dict[str, Any]], connected: set[str]) -> list[dict[str, Any]]:
     """What could be done, each with the Play that does it. One whose apps aren't connected is advice only."""
     needs = {NO_CHANGE: [], FOLLOW_UP: [{"stripe"}, {"hubspot"}], OUTREACH: [{"stripe"}, {"intercom", "gmail", "zendesk", "freshdesk"}]}
+    advice = {ESCALATE}
     only_money = sum(d["reasons"] == ["unpaid"] for d in risky)
     score = {NO_CHANGE: 0.5,
              FOLLOW_UP: 0.6 if len(risky) > only_money else 0.55 if risky else 0.4,  # Someone should look before a customer with an open problem is written to.
-             OUTREACH: 0.6 if risky and only_money == len(risky) else 0.52 if risky else 0.35}
-    return [{"id": PLAYS[k], "play_key": PLAYS[k], "kind": k, "confidence": score[k], "advice_only": not all(some & connected for some in needs[k])} for k in (NO_CHANGE, FOLLOW_UP, OUTREACH)]
+             OUTREACH: 0.6 if risky and only_money == len(risky) else 0.52 if risky else 0.35,
+             ESCALATE: 0.65 if pressing(risky) else 0.3}
+    return [{"id": PLAYS[k], "play_key": PLAYS[k], "kind": k, "confidence": score[k], "advice_only": k in advice or not all(some & connected for some in needs[k])} for k in (NO_CHANGE, FOLLOW_UP, OUTREACH, ESCALATE)]
 
 
 async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id: str, connected: set[str], ranker: Any, earlier: dict[str, Any] | None = None,
@@ -224,6 +244,10 @@ async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id
                     "evidence": [x["id"] for x in [*overdue.get(who, []), *waiting.get(who, [])]][:2 * MAX_RECORDS_SHOWN]})
     due.sort(key=lambda d: (d["due"], d["id"]))
     risky = [d for d in due if d["reasons"]]
+    for names in (same := _maybe_one(due, accounts))[:MAX_RECORDS_SHOWN]:
+        text.append(f"{', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''} share a billing email or its domain, so they may be one company. Each is counted here.")
+    if len(same) > MAX_RECORDS_SHOWN:
+        text.append(f"{len(same) - MAX_RECORDS_SHOWN} more groups of customers due share one too.")
     looked, unread = risky[:MAX_LOOKED_UP] if find_company else [], False
     for d in looked:
         own = {_domain(s["email"]) for s in accounts[(d["connector"], d["id"])] if s.get("email") and not _anyones(s["email"])}
