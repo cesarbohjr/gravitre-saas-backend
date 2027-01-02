@@ -12,6 +12,7 @@ export const ic = {
   act: "M22 12h-4l-3 9L9 3l-3 9H2",
   micoff: "M2 2l20 20 M9 9v3a3 3 0 0 0 5.1 2.1 M15 9.3V5a3 3 0 0 0-5.9-.7 M17 16.9A7 7 0 0 1 5 12v-2 M19 10v2a7 7 0 0 1-.1 1.2 M12 19v3",
   voice: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v3",
+  spark: "M10 4l1.7 4.8 4.8 1.7-4.8 1.7L10 17l-1.7-4.8-4.8-1.7 4.8-1.7z M18 14l.9 2.6 2.6.9-2.6.9L18 21l-.9-2.6-2.6-.9 2.6-.9z",
   settings: "M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4",
   search: "M21 21l-4.3-4.3 M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
   plus: "M5 12h14 M12 5v14",
@@ -152,8 +153,9 @@ export function StepDot({ state }: { state: StepState }) {
  * the web app and the extension show), else its two-letter badge.
  * `system` is the raw connector type, vendor key or tool prefix.
  */
-export function Logo({ system, fallback, style }: { system?: string | null; fallback?: string; style?: CSSProperties }) {
-  const { session, dark } = useStore()
+export function Logo({ system, fallback, style, onDark }: { system?: string | null; fallback?: string; style?: CSSProperties; /** The card behind it is dark in both themes. */ onDark?: boolean }) {
+  const { session, dark: themeDark } = useStore()
+  const dark = themeDark || Boolean(onDark)
   const [failed, setFailed] = useState(false)
   const badge = systemBadge(system) || fallback || ""
   if (!badge) return null

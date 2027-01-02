@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { analysisSummary, dataReadiness, buildFeed, readinessAreas, sevenAbilities } from "@/components/intelligence/overview/overview-model"
+import { analysisSummary, briefingNow, dataReadiness, buildFeed, readinessAreas, sevenAbilities } from "@/components/intelligence/overview/overview-model"
 import type { Connector, IntelligencePageContextResponse } from "@/lib/api"
 
 const app = (name: string, status = "active") => ({ id: name, name, status }) as unknown as Connector
@@ -131,6 +131,20 @@ describe("what an analysis says when it ends", () => {
 
   it("doesn't call a sweep that is off or has no apps a failure", () => {
     for (const deeper of ["off", "no-apps"] as const) expect(analysisSummary({ ...nothing, deeper })).toEqual(analysisSummary(nothing))
-    expect(analysisSummary({ ...nothing, deeper: "queued" }).text).toMatch(/briefing is being written/)
+  })
+
+  it("isn't finished while the briefing it asked for is still being written", () => {
+    const asked = (latest?: { id: string; status: string; created_at?: string }) => analysisSummary({ ...nothing, deeper: briefingNow("queued", { id: "b", status: "queued", created_at: "2027-01-01T10:00:00+00:00" }, latest) })
+    for (const latest of [undefined, { id: "a", status: "completed", created_at: "2027-01-01T09:00:00+00:00" }, { id: "a", status: "completed" }, { id: "b", status: "queued" }, { id: "b", status: "running" }])
+      expect(asked(latest)).toEqual({
+        partial: false,
+        text: "The quick checks are done. They found nothing new. Your business briefing is still being written from your apps' records, and will appear on this page.",
+      })
+    expect(analysisSummary({ ...nothing, workflows: { total: 3, failed: 1 }, deeper: "queued" }).text).toMatch(/^The quick checks ended, but not all of them finished/)
+    expect(asked({ id: "b", status: "completed" })).toEqual({ partial: false, text: "Analysis finished just now. Your business briefing is ready." })
+    expect(asked({ id: "b", status: "partial" })).toEqual({ partial: true, text: "Analysis finished just now. Your business briefing is ready, but not everything could be read." })
+    expect(asked({ id: "c", status: "completed", created_at: "2027-01-01T10:00:09+00:00" }).text).toMatch(/is ready/) // A newer one took its place.
+    expect(asked({ id: "b", status: "failed" }).text).not.toMatch(/Analysis finished/)
+    expect(briefingNow("failed", null, { id: "a", status: "completed" })).toBe("failed")
   })
 })

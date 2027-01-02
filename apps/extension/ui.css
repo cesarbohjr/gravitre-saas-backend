@@ -159,3 +159,12 @@ body.panel{height:100vh;display:flex;flex-direction:column;background:var(--cv)}
 @media (prefers-reduced-motion: no-preference){.orb{animation:gvbreathe 1.6s cubic-bezier(0.22,1,0.36,1) infinite alternate}}
 @keyframes gvbreathe{from{transform:scale(.97)}to{transform:scale(1.02)}}
 @media (prefers-reduced-motion: reduce){.fade,.typing span,.orb{animation:none}}
+/* Business briefing (the view's own rules are in briefing.css) */
+.sp-brief{min-width:0;padding:2px 4px 8px}
+.sp-ask{display:flex;align-items:center;gap:6px;padding:5px 5px 5px 14px;border:1px solid var(--bd);border-radius:14px;background:var(--s1)}
+.sp-ask:focus-within{outline:2px solid var(--br);outline-offset:1px}
+.sp-ask-in{flex:1;min-width:0;height:32px;border:0;outline:0;background:transparent;color:var(--t1);font:inherit;font-size:13px}
+.sp-ask-in::placeholder{color:var(--t3);opacity:1}
+.brief-logo{object-fit:contain;display:block;border-radius:3px}
+.brief-logo.plate-ink{background:#141513}
+.brief-logo.plate-bone{background:#f4f4f1}

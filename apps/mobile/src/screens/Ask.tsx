@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api, Conversation, PendingTask, Surface } from "@companion/api"
 import { approvalOutcomeUnknown, errorText } from "@companion/receipt"
+import { readAloud } from "@companion/read-aloud"
 import { onConnectivity, onResume } from "../lib/lifecycle"
 import { currentPlatform } from "../lib/platform"
 import { Icon, Mark, type IconName } from "../ui/icons"
@@ -13,7 +14,7 @@ export const ASK_UNCONFIRMED =
 type Msg = { id: string; role: "user" | "assistant"; text: string; thinking?: boolean; pending?: PendingTask | null; error?: string }
 
 type Props = {
-  api: Pick<Api, "conversations" | "messages" | "createConversation" | "chat">
+  api: Pick<Api, "conversations" | "messages" | "createConversation" | "chat"> & Partial<Pick<Api, "voiceStatus" | "speak">>
   stillCurrent: () => boolean
   /** Opens the Approvals tab, for an answer that is waiting on someone's approval. */
   openApprovals: () => void
@@ -22,6 +23,10 @@ type Props = {
   onTalk?: (conversation: { id: string; title: string } | null) => void
   /** A conversation to open straight away, such as the one Talk was in when the person chose Type. */
   openAt?: { id: string | null; title: string } | null
+  /** A question to ask straight away in a new conversation, with the answer read aloud where Voice is available. */
+  askFirst?: string | null
+  /** Called once that question is sent, so coming back to this screen never sends it again. */
+  onAsked?: () => void
 }
 
 /** Where Core says a conversation was started. Core doesn't say which phone, so none is named. */
@@ -57,7 +62,7 @@ const mid = () => `m${Date.now()}-${seq++}`
  * have arrived instead of offering to send it again. Answers for a workspace the phone has left
  * are dropped.
  */
-export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk, openAt }: Props) {
+export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk, openAt, askFirst, onAsked }: Props) {
   const android = currentPlatform() === "android"
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -93,7 +98,8 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
   }, [loadConvs, query])
   useEffect(() => onResume(() => void loadConvs(query)), [loadConvs, query])
   useEffect(() => onConnectivity(setOnline), [])
-  useEffect(() => () => abort.current?.abort(), [])
+  const aloud = useRef<(() => void) | null>(null)
+  useEffect(() => () => { abort.current?.abort(); aloud.current?.() }, [])
   useEffect(() => { if (open) heading.current?.focus() }, [open, convId === null])
 
   const openConv = async (id: string | null, title: string | null = null) => {
@@ -115,21 +121,29 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
 
   const opened = useRef(false)
   useEffect(() => {
-    if (opened.current || !openAt) return
+    if (opened.current || (!openAt && !askFirst)) return
     opened.current = true
+    if (askFirst) {
+      void openConv(null)
+      void send(askFirst, true)
+      onAsked?.()
+      return
+    }
+    if (!openAt) return
     void openConv(openAt.id, openAt.title)
     // Only on arrival: later changes to openAt don't reopen anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const send = async () => {
-    const text = draft.trim()
+  const send = async (said?: string, read = false) => {
+    const text = (said ?? draft).trim()
     if (!text || busy) return
     if (!online) {
       setNotice(ASK_OFFLINE)
       return
     }
     setNotice(null)
+    aloud.current?.()
     setDraft("")
     setBusy(true)
     const history = msgs.filter((m) => !m.thinking && !m.error && m.text).map((m) => ({ role: m.role, text: m.text }))
@@ -142,6 +156,8 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
     abort.current = ctl
     let id = convId
     try {
+      const spoken = read && Boolean(api.speak) && (await api.voiceStatus?.().catch(() => null))?.enabled === true
+      if (!stillCurrent()) return
       if (!id) {
         // No surface yet: Core accepts "mobile" from 5a254420d, but the phone opts in only after its migration is applied and that API is released.
         const conv = await api.createConversation(text, null)
@@ -151,11 +167,12 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
         setConvTitle(conv.title)
       }
       const result = await api.chat(
-        { history, message: text, conversationId: id, agentId: null, surface: null },
+        { history, message: text, conversationId: id, agentId: null, surface: null, spoken },
         { onText: (sofar) => patch({ text: sofar, thinking: false }) },
         ctl.signal,
       )
       patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, pending: result.pendingTask })
+      if (spoken && stillCurrent() && !ctl.signal.aborted) aloud.current = readAloud(api as Pick<Api, "speak">, result.text)
       if (stillCurrent()) void loadConvs(query)
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -236,7 +253,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk,
   const listed = convs?.find((c) => c.id === convId)
   const title = listed?.title || convTitle || (convId ? "Conversation" : "New conversation")
   const from = startedOn(listed?.surface ?? null)
-  const back = () => { abort.current?.abort(); setOpen(false); void loadConvs(query) }
+  const back = () => { abort.current?.abort(); aloud.current?.(); setOpen(false); void loadConvs(query) }
   return (
     <main className="screen">
     <section className="detail convo" aria-labelledby="conversation-heading">

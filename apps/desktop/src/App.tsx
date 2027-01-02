@@ -9,6 +9,7 @@ import { Avatar, Icon, Mark, WorkspaceTile, type IconName } from "./ui"
 import { CommandBar, LinkPromptCard, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
 import { Home } from "./views/Home"
+import { Briefing } from "./views/Briefing"
 import { Ask } from "./views/Ask"
 import { Voice } from "./views/Voice"
 import { Assignments } from "./views/Assignments"
@@ -19,6 +20,7 @@ import { viewKey } from "./lib/view-key"
 
 const NAV: [View, string, IconName][] = [
   ["home", "Home", "home"],
+  ["brief", "Briefing", "spark"],
   ["ask", "Ask", "ask"],
   ["assign", "Assignments", "assign"],
   ["appr", "Approvals", "appr"],
@@ -277,6 +279,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
           {update.kind === "available" ? <UpdateBanner latest={update.version} notes={update.notesUrl} /> : null}
           <div className="view" key={viewKey(view, session)}>
             {view === "home" ? <Home /> : null}
+            {view === "brief" ? <Briefing /> : null}
             {view === "ask" ? <Ask /> : null}
             {view === "voice" ? <Voice /> : null}
             {view === "assign" ? <Assignments /> : null}

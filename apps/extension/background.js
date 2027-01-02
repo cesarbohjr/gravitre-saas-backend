@@ -141,6 +141,12 @@ async function apiFetch(path, { method = "GET", body } = {}) {
   return json
 }
 
+/** Refuses a request made for a workspace the person has since left. */
+async function sameWorkspace(message) {
+  const { orgId } = await chrome.storage.local.get("orgId")
+  if (message.orgId !== orgId) throw new Error("The workspace changed")
+}
+
 /** What the popup shows while offline: the last workspace, people and count we saw, with the time. */
 async function saveSnapshot(patch) {
   const { snapshot } = await chrome.storage.local.get("snapshot")
@@ -437,6 +443,18 @@ const HANDLERS = {
   async LIST_ACTIVITY(message) {
     const result = await apiFetch(`/api/activity/recent?limit=${Number(message.limit) || 30}`)
     return { events: result?.events || [] }
+  },
+
+  /** The business briefing. Core gives it to owners and admins only. */
+  async GET_BRIEFING(message) {
+    await sameWorkspace(message)
+    return { result: await apiFetch("/api/intelligence/overview") }
+  },
+
+  /** Reads the connected apps again. One already under way is returned as it is. */
+  async READ_BUSINESS(message) {
+    await sameWorkspace(message)
+    return { result: await apiFetch("/api/intelligence/overview/sweeps", { method: "POST", body: {} }) }
   },
 
   async LIST_JOBS(message) {

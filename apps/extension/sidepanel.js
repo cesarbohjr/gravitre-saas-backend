@@ -1,4 +1,4 @@
-/* The side panel: Ask, Approvals, Activity, Settings and the first-run consent. */
+/* The side panel: Ask, Briefing, Approvals, Activity, Settings and the first-run consent. */
 const headEl = document.getElementById("head")
 const tabsEl = document.getElementById("tabs")
 const bandEl = document.getElementById("band")
@@ -42,6 +42,8 @@ const state = {
 }
 
 const canApprove = () => !state.caps || state.caps.includes("approve_writes")
+/** The business briefing is for owners and admins, as Core decides. */
+const mayBrief = () => ["owner", "admin"].includes(String((state.profile.organizations || []).find((o) => o.id === state.orgId)?.role || "").toLowerCase())
 const agent = () => state.agents.find((a) => a.id === state.prefs.agentId) || state.agents[0] || null
 const agentName = () => agent()?.name || "Gravitre"
 const agentIdentity = () => (agent() ? gvIdentity(state.agents, agent().name, agent().id) : gvIdentity([], "Gravitre"))
@@ -71,6 +73,16 @@ function renderHead() {
   }
   if (!state.signedIn || state.noAccess) {
     gvSet(headEl, gvMark(24, 14, "#19c37d"), state.profile.orgName ? h("span", { class: "row strong", style: { gap: "6px", fontSize: "12px" } }, gvWsTile(state.profile.orgName, 18), state.profile.orgName) : null, h("span", { class: "grow" }))
+    return
+  }
+  if (state.view === "briefing") {
+    gvSet(headEl,
+      gvMark(24, 14, "#19c37d"),
+      h("h1", { class: "strong", style: { fontSize: "14px", margin: "0" } }, "Briefing"),
+      h("span", { class: "grow" }),
+      h("button", { class: "ib", "aria-label": "Open the briefing on the web", title: "Open on the web", onclick: () => void openScoped("/intelligence/briefing") }, gvIcon("ext")),
+      h("button", { class: "ib", "aria-label": "Close the briefing", title: "Close", onclick: () => setView("ask") }, gvIcon("x")),
+    )
     return
   }
   const who = agent()
@@ -123,12 +135,13 @@ async function pickAgent(id) {
 }
 
 function renderTabs() {
-  const show = state.signedIn && !state.noAccess && ["ask", "approvals", "activity"].includes(state.view)
+  const show = state.signedIn && !state.noAccess && ["ask", "briefing", "approvals", "activity"].includes(state.view)
   tabsEl.classList.toggle("hidden", !show)
   if (!show) return
   const n = state.approvals.filter((a) => !state.hidden.has(a.id)).length
   const items = [
     ["ask", "Ask"],
+    ...(mayBrief() ? [["briefing", "Briefing"]] : []),
     ["approvals", "Approvals"],
     ["activity", "Activity"],
   ]
@@ -189,6 +202,10 @@ function renderAll() {
   renderHead()
   renderTabs()
   renderBand()
+  const briefing = state.view === "briefing" && state.ready && state.signedIn && !state.noAccess && !state.offline && mayBrief()
+  // Already open in this workspace: redrawing it would drop what is being typed and read.
+  if (briefing && brief?.orgId === state.orgId) return brief.theme(gvIsDark())
+  closeBriefing()
   footEl.classList.add("hidden")
   footEl.style.padding = ""
   gvSet(footEl)
@@ -198,6 +215,7 @@ function renderAll() {
   if (state.offline) return renderOffline()
   if (!state.signedIn) return renderSignedOut()
   if (state.noAccess) return renderNoAccess()
+  if (briefing) return renderBriefing()
   if (state.view === "approvals") return renderApprovals()
   if (state.view === "activity") return renderActivity()
   return state.mode === "voice" ? renderVoice() : renderAsk()
@@ -818,8 +836,8 @@ function renderComposer() {
   if (state.mode === "text") setTimeout(() => ta.focus())
 }
 
-function pageContextForChat() {
-  if (!state.page || state.pageOff) return { url: null, context: {} }
+function pageContextForChat(plain) {
+  if (plain || !state.page || state.pageOff) return { url: null, context: {} }
   const ctx = { ...state.page.context, pageTitle: state.page.title, visibleText: state.page.text.slice(0, 6000) }
   if (state.attach) ctx.selection = state.attach
   return { url: state.page.url, context: ctx }
@@ -831,7 +849,7 @@ async function send(raw, opts = {}) {
   state.sending = true
   state.error = null
   state.draft = ""
-  const page = pageContextForChat()
+  const page = pageContextForChat(opts.plain)
   state.messages.push({ role: "user", text, attach: Boolean(state.attach && !state.pageOff) })
   state.attach = ""
   const reply = { role: "assistant", thinking: true, agent: agentIdentity() }
@@ -1360,6 +1378,72 @@ async function openConversation(id) {
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .map((m) => ({ role: m.role, text: String(m.content || ""), agent: m.role === "assistant" ? agentIdentity() : undefined }))
   setView("ask")
+}
+
+/* ------------------------------------------------------------------ */
+/* Briefing (the view itself is briefing.js, built from the website's)   */
+/* ------------------------------------------------------------------ */
+
+let brief = null
+
+function closeBriefing() {
+  brief?.stop()
+  brief = null
+}
+
+/** A page of the website in this workspace, or a record in its own app. Anything else isn't opened. */
+async function openScoped(to) {
+  const target = String(to || "")
+  if (/^https:\/\//.test(target)) return web(target)
+  if (!/^\/(?!\/)/.test(target)) return
+  const { environment } = await chrome.storage.local.get("environment")
+  const url = new URL(target, "https://gravitre.app")
+  url.searchParams.set("ws", state.orgId)
+  url.searchParams.set("env", environment || "production")
+  web(url.pathname + url.search)
+}
+
+/** A question about the briefing starts its own conversation; the open page doesn't go with it. */
+async function askBriefing(question, aloud) {
+  const orgId = state.orgId
+  if (aloud && voiceEnabled == null) {
+    const r = await gvSend({ type: "VOICE_STATUS" })
+    voiceEnabled = Boolean(r.ok && r.enabled)
+  }
+  if (state.orgId !== orgId || state.sending) return
+  newChat()
+  state.mode = aloud ? "voice" : "text"
+  await send(question, { voice: aloud, plain: true })
+}
+
+function renderBriefing() {
+  const orgId = state.orgId
+  const call = async (type) => {
+    const res = await gvSend({ type, orgId })
+    if (res.ok) return res.result
+    if (res.code === "not_authenticated") void load()
+    throw Object.assign(new Error(res.error || ""), { status: res.status || null })
+  }
+  const el = h("div", { class: "sp-brief" })
+  gvSet(bodyEl, el)
+  const host = {
+    api: { briefing: () => call("GET_BRIEFING"), readBusiness: () => call("READ_BUSINESS") },
+    current: () => state.orgId === orgId,
+    base: gvAppBase,
+    logo: gvProvider,
+    talk: (question) => void askBriefing(question, true),
+    open: (to) => void openScoped(to),
+  }
+  brief = { orgId, ...window.GvBriefing.mount(el, host, gvIsDark()) }
+  const box = h("input", { class: "sp-ask-in", type: "text", placeholder: "Ask about this briefing", "aria-label": "Ask about this briefing", autocomplete: "off" })
+  const form = h("form", { class: "sp-ask" }, box, h("button", { class: "ib send", type: "submit", "aria-label": "Send" }, gvIcon("up", 15)))
+  form.addEventListener("submit", (e) => {
+    e.preventDefault()
+    const text = box.value.trim()
+    if (text && brief) void askBriefing(brief.question(text), false)
+  })
+  footEl.classList.remove("hidden")
+  gvSet(footEl, form)
 }
 
 /* ------------------------------------------------------------------ */

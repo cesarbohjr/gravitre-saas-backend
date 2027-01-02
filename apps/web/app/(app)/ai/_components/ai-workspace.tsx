@@ -1871,13 +1871,17 @@ export function AiWorkspace({
     if (!composerIntent) return
     const intent = composerIntent
     if (!consumeComposerIntent(intent.nonce)) return
+    if (intent.voice && voiceEntitled) {
+      modalityRef.current = "voice"
+      setModality("voice")
+    }
     if (intent.submit && intent.text.trim()) {
       void submitPrompt(intent.text)
       return
     }
     if (intent.text) setInput(intent.text)
     queueMicrotask(() => inputRef.current?.focus())
-  }, [composerIntent, consumeComposerIntent, submitPrompt])
+  }, [composerIntent, consumeComposerIntent, submitPrompt, voiceEntitled])
 
   const handleSelectConversation = useCallback(
     async (id: string) => {

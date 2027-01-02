@@ -23,6 +23,7 @@ import {
   ABILITY_MODES,
   OVERVIEW_PERIODS,
   analysisSummary,
+  briefingNow,
   attentionItems,
   buildFeed,
   candidateEvidence,
@@ -57,7 +58,9 @@ import {
   type SweepStep,
   type SweepView,
 } from "@/components/intelligence/overview/overview-sections"
-import { BusinessBriefingCard, briefingUnderWay } from "@/components/intelligence/overview/business-briefing"
+import { useOverview } from "@/components/intelligence/overview/use-overview"
+import { underWay } from "@/components/briefing/briefing-model"
+import { BriefingTeaser } from "@/components/briefing/briefing-teaser"
 import { IntelligenceShell } from "@/components/intelligence/shell"
 import {
   DropdownMenu,
@@ -77,6 +80,7 @@ import {
   workflowsApi,
   type IntelligenceAbilityMode,
   type IntelligenceAbilityName,
+  type IntelligenceOverviewSweep,
 } from "@/lib/api"
 import { isMembershipDenied } from "@/lib/api-error-message"
 import { ApiError } from "@/lib/fetcher"
@@ -159,6 +163,9 @@ function IntelligenceCenterInner() {
   const [drawer, setDrawer] = useState<OverviewDrawerState | null>(null)
   const [filter, setFilter] = useState<FeedKind | "all">("all")
   const [sweep, setSweep] = useState<SweepView>({ status: "idle" })
+  /** What the last analysis came to. The briefing it asked for can still be under way. */
+  const [checks, setChecks] = useState<Parameters<typeof analysisSummary>[0] | null>(null)
+  const [asked, setAsked] = useState<IntelligenceOverviewSweep | null>(null)
   const [newIds, setNewIds] = useState<Set<string>>(() => new Set())
   const periodInfo = OVERVIEW_PERIODS[period]
   const closeDrawer = useCallback(() => setDrawer(null), [])
@@ -214,16 +221,7 @@ function IntelligenceCenterInner() {
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
   // Tenant Overview contract: readiness and the seven ability settings.
-  const { data: overview, mutate: mutateOverview } = useSWR(
-    enabled ? ["intelligence/overview/contract", orgId] : null,
-    () => intelligenceApi.overview(),
-    {
-      revalidateOnFocus: false,
-      shouldRetryOnError: false,
-      // While a briefing is being written, the page follows it app by app.
-      refreshInterval: (latest) => (briefingUnderWay(latest?.latest_sweep) ? 4_000 : 0),
-    },
-  )
+  const { data: overview, mutate: mutateOverview } = useOverview(enabled ? ["intelligence/overview/contract", orgId] : null, asked)
   const { data: heuristics, mutate: mutateHeuristics } = useSWR(
     enabled ? ["intelligence/overview/heuristics", orgId] : null,
     () => intelligenceApi.heuristicRecommendations(),
@@ -476,6 +474,8 @@ function IntelligenceCenterInner() {
     }
     setFilter("all")
     setNewIds(new Set())
+    setChecks(null)
+    setAsked(null)
     show()
     try {
       // Admins also queue the workspace's durable sweep. It is opt-in on the server:
@@ -484,7 +484,7 @@ function IntelligenceCenterInner() {
         if (!isAdmin) return null
         let state: DeeperSweep = "queued"
         try {
-          await intelligenceApi.requestOverviewSweep()
+          setAsked((await intelligenceApi.requestOverviewSweep()).sweep)
         } catch (err) {
           const status = err instanceof ApiError ? err.status : null
           const spent = status === 429 || (status === 402 && err instanceof Error && /quota/i.test(err.message))
@@ -537,21 +537,20 @@ function IntelligenceCenterInner() {
       const added = [...findingKeys(after)].filter((key) => !before.has(key))
       setNewIds(new Set(added))
       const kinds = after.filter((item) => added.includes(item.id))
-      setSweep({
-        status: "done",
-        ...analysisSummary({
-          insights: kinds.filter((item) => item.kind === "insight").length,
-          recommendations: kinds.filter((item) => item.kind === "recommendation").length,
-          unchecked: [
-            ...(scan ? [] : ["your workflows"]),
-            ...(freshCtx ? (freshCtx.snapshot.unavailable ?? []) : ["the latest activity"]),
-            ...(nextAlerts ? [] : ["forecasts"]),
-            ...(nextCards ? (nextCards.unavailable ?? []) : ["suggestions"]),
-          ],
-          workflows: scan ? { total: scan.workflowCount, failed: scan.errors.length } : null,
-          deeper,
-        }),
-      })
+      const said = {
+        insights: kinds.filter((item) => item.kind === "insight").length,
+        recommendations: kinds.filter((item) => item.kind === "recommendation").length,
+        unchecked: [
+          ...(scan ? [] : ["your workflows"]),
+          ...(freshCtx ? (freshCtx.snapshot.unavailable ?? []) : ["the latest activity"]),
+          ...(nextAlerts ? [] : ["forecasts"]),
+          ...(nextCards ? (nextCards.unavailable ?? []) : ["suggestions"]),
+        ],
+        workflows: scan ? { total: scan.workflowCount, failed: scan.errors.length } : null,
+        deeper,
+      }
+      setChecks(said)
+      setSweep({ status: "done", ...analysisSummary(said) })
     } catch (err) {
       setSweep({ status: "idle" })
       toast.error("Couldn't finish the analysis", {
@@ -638,6 +637,11 @@ function IntelligenceCenterInner() {
   const execution = metrics?.execution ?? {}
   const readyNumber = (value: unknown) => (snapshotLoading ? null : typeof value === "number" ? value : null)
   const running = sweep.status === "running"
+  const writing = isAdmin && underWay(overview?.latest_sweep)
+  const shownSweep: SweepView =
+    sweep.status === "done" && checks
+      ? { status: "done", ...analysisSummary({ ...checks, deeper: briefingNow(checks.deeper, asked, overview?.latest_sweep) }) }
+      : sweep
 
   return (
     <AppShell title={copy.title}>
@@ -678,7 +682,7 @@ function IntelligenceCenterInner() {
                 type="button"
                 className="sw-hbtn"
                 onClick={() => void analyzeBusiness()}
-                disabled={running || !enabled}
+                disabled={running || writing || !enabled}
                 title={
                   isAdmin
                     ? "Reads deals, invoices, tickets, incidents, ads and open roles from your connected apps, and writes a briefing. Nothing in your apps is changed."
@@ -688,7 +692,9 @@ function IntelligenceCenterInner() {
                 <Ico d={PATHS.spark} size={16} />
                 {running
                   ? `Analyzing… ${sweep.pct}%`
-                  : sweep.status === "done"
+                  : writing
+                    ? "Writing your briefing…"
+                    : sweep.status === "done"
                     ? "Analyze again"
                     : "Analyze my business"}
               </button>
@@ -709,7 +715,7 @@ function IntelligenceCenterInner() {
                 loading={(connectorsLoading && !connectors) || snapshotLoading}
                 href={APP_ROUTES.connectors}
               />
-              {isAdmin ? <BusinessBriefingCard briefing={overview?.briefing ?? null} sweep={overview?.latest_sweep ?? null} /> : null}
+              {isAdmin && overview ? <BriefingTeaser overview={overview} /> : null}
               <AtAGlance
                 cards={glance}
                 loading={(roiLoading && !roi) || snapshotLoading}
@@ -768,7 +774,7 @@ function IntelligenceCenterInner() {
                 loading={snapshotLoading}
                 filter={filter}
                 onFilter={setFilter}
-                sweep={sweep}
+                sweep={shownSweep}
                 newIds={newIds}
                 onOpen={openItem}
                 onSelect={(item) => setSelected({ kind: `intelligence-${item.kind}`, id: item.id, label: item.title })}

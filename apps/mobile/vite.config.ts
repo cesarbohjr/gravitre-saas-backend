@@ -14,7 +14,9 @@ export default defineConfig(({ mode }) => {
   // Lets the Settings light/dark picker override the phone's colour scheme (theme-css.ts).
   css: { postcss: { plugins: [themeChoiceCss() as never] } },
   // The phone app shares the desktop companion's Tauri-free core and the web app's view models.
+  // Shared screens live in apps/web; they use this app's own React.
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@web": fileURLToPath(new URL("../web", import.meta.url)),
       "@companion": fileURLToPath(new URL("../desktop/src/lib", import.meta.url)),

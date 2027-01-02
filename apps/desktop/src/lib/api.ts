@@ -1,4 +1,6 @@
 import { normalizeApprovals, type Approval } from "@web/components/approvals/decision-queue/model"
+import type { BriefingSweep } from "@web/components/briefing/briefing-model"
+import type { BriefingAnswer } from "@web/components/briefing/use-briefing"
 import { personName } from "@web/lib/display-names"
 import { safeLink, type LinkScope } from "./links"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
@@ -466,6 +468,16 @@ export function createApi(store: SessionStore) {
     async activity(limit = 50): Promise<ActivityEvent[]> {
       const body = await json<{ events?: ActivityEvent[] }>(`/api/activity/recent?limit=${limit}`, {}, "Couldn't load activity")
       return body.events || []
+    },
+
+    /** The business briefing. Core gives it to owners and admins only. */
+    briefing(): Promise<BriefingAnswer> {
+      return json<BriefingAnswer>("/api/intelligence/overview", {}, "Couldn't load the briefing")
+    },
+
+    /** Reads the connected apps again. One already under way is returned as it is. */
+    readBusiness(): Promise<{ sweep: BriefingSweep }> {
+      return post<{ sweep: BriefingSweep }>("/api/intelligence/overview/sweeps", {}, "Couldn't start reading")
     },
 
     async weekTotals(): Promise<{ hoursSaved: number | null; completed: number | null }> {

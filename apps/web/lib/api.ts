@@ -1,3 +1,4 @@
+import type { BriefingSweep, BusinessBriefing } from "@/components/briefing/briefing-model"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 /**
  * Typed API client for FastAPI backend
@@ -3249,64 +3250,7 @@ export type IntelligenceOverviewSweep = {
   started_at?: string | null
   completed_at?: string | null
   error_code?: string | null
-  results?: { progress?: { reading: string; done: number; total: number } } | null
-}
-export type BusinessMetric = {
-  id: string
-  area: string
-  label: string
-  value: number | null
-  unit: "money" | "count" | "share" | (string & {})
-  /** Empty when the app didn't name one. */
-  currency: string | null
-  period: string
-  before: number | null
-  change: number | null
-  better: boolean | null
-  meaning: string
-  source: string
-  confidence: "measured" | "partial"
-}
-export type BusinessFinding = {
-  id: string
-  areas: string[]
-  kind: "risk" | "opportunity" | "strength" | "conflict"
-  title: string
-  detail: string
-  why: string
-  metrics: string[]
-  records: Array<{ id?: string; name?: string; value?: string; date?: string; href?: string }>
-  record_count: number
-  sources: string[]
-}
-export type BusinessRecommendation = {
-  id: string
-  area: string
-  title: string
-  why_this_place: string
-  why_it_matters: string
-  finding_id: string
-  goal: { text: string; baseline: number; target: number; unit: string; days: number; needs: string[] } | null
-}
-/** What "Analyze my business" found in the apps' own records. Owners and admins only. */
-export type BusinessBriefing = {
-  generated_at: string
-  complete: boolean
-  summary: string[]
-  coverage: {
-    areas: Array<{
-      area: string
-      label: string
-      state: "checked" | "partly" | "couldnt_check" | "not_connected"
-      apps: Array<{ app: string; label: string; state: string; records: number | null; reason: string | null }>
-    }>
-    connected_but_not_read: string[]
-  }
-  metrics: BusinessMetric[]
-  findings: BusinessFinding[]
-  recommendations: BusinessRecommendation[]
-  no_action: string
-  limits: string[]
+  results?: BriefingSweep["results"]
 }
 export type IntelligenceOverviewResponse = {
   schema_version: string

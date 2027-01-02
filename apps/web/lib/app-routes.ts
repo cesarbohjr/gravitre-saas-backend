@@ -21,6 +21,8 @@ export const APP_ROUTES = {
   orgLearning: "/intelligence/learning",
   revenueRisk: "/intelligence/learning#revenue-risk",
   intelligence: "/intelligence",
+  /** What the connected apps' own records say about the business. Owners and admins. */
+  businessBriefing: "/intelligence/briefing",
   /** @deprecated merged into Agents hub */
   intelligenceAgents: "/agents",
   /** @deprecated use builtInModels */

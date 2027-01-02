@@ -264,3 +264,10 @@ body{background:#f4f4f1}
 .exact pre { margin: 0; padding: 0 14px 12px; max-height: 260px; overflow: auto; font: inherit; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* A long value wraps under itself, so it never reads as another field. */
 .exact pre span { display: block; min-height: 1em; padding-left: 18px; text-indent: -18px; }
+
+/* Business briefing (shared with the website: apps/web/components/briefing) */
+.g .briefing{flex:1;min-height:0;padding:24px 28px 32px}
+.g .briefing .bz{max-width:1120px;margin:0 auto}
+.g .briefing .logo{border:0;background:none;padding:0;border-radius:3px}
+.g .briefing-none{max-width:420px;margin:12vh auto 0;text-align:center;display:grid;gap:10px;justify-items:center}
+.g .briefing-none h1{font-size:20px;margin:0}

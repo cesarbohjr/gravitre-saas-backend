@@ -19,17 +19,20 @@ import { Icon, Mark, type IconName } from "./ui/icons"
 import { AccountSheet, type AccountPage } from "./ui/AccountSheet"
 import { Agents } from "./screens/Agents"
 import { Settings } from "./screens/Settings"
+import { Briefing } from "./screens/Briefing"
 import { Today } from "./screens/Today"
 import pkg from "../package.json"
 import { confirmWithLock, NO_DEVICE_LOCK, readLockPreference, writeLockPreference, type ConfirmApprove, type DeviceLock, type LockStatus } from "./lib/approval-lock"
 import { readTheme, saveTheme, type ThemeChoice } from "./lib/theme"
 import { currentPlatform } from "./lib/platform"
+import { safeLink } from "@companion/links"
 import { initials } from "@companion/model"
 import { decidePhoneOpenLink, parsePhoneOpenLink, type PhoneOpenLink, type PhoneTarget } from "./lib/open-link"
 
 type HeldLink = PhoneOpenLink & { owner: string | null }
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
+/** Today is a page over the tabs, and shows as one of them. The briefing sits under it. */
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "approvals", label: "Approvals", icon: "shield" },
   { id: "assignments", label: "Assignments", icon: "list" },
@@ -67,7 +70,7 @@ export function App(props: {
   const [agentCount, setAgentCount] = useState<{ scope: string; count: number } | null>(null)
   // Agents or Settings, opened from the account sheet over the current tab, for this workspace only.
   const [page, setPage] = useState<{ id: AccountPage; scope: string } | null>(null)
-  const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
+  const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string; ask?: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const lock = props.deviceLock ?? NO_DEVICE_LOCK
   // Face ID / screen lock before approvals: on unless turned off on this phone.
@@ -203,7 +206,7 @@ export function App(props: {
   if (talkFrom && talkFrom.scope !== scope) setTalkFrom(null)
   const talkConv = talkFrom && talkFrom.scope === scope ? { id: talkFrom.id, title: talkFrom.title } : null
   if (askAt && askAt.scope !== scope) setAskAt(null)
-  const askOpen = askAt && askAt.scope === scope ? { id: askAt.id, title: askAt.title } : null
+  const askOpen = askAt && askAt.scope === scope ? { id: askAt.id, title: askAt.title, ask: askAt.ask } : null
   if (page && page.scope !== scope) setPage(null)
   const shown = page && page.scope === scope ? page.id : null
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
@@ -221,6 +224,13 @@ export function App(props: {
       if (now?.orgId === p.orgId) showTarget(p.target, scopeKey(now.orgId, now.environment))
     })
   }
+  const role = workspaceChoices(me).find((o) => o.id === pinned.orgId)?.role
+  const boss = role === "owner" || role === "admin"
+  /** A page of the website, or a record in the app it came from. Anything else isn't opened. */
+  const openPage = (to: string) => {
+    const link = safeLink(pinned.appBase, to, { orgId: pinned.orgId, environment: pinned.environment })
+    return link ? props.openWeb(link.url) : false
+  }
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
     <>
@@ -229,7 +239,7 @@ export function App(props: {
           <span aria-hidden="true">{me ? initials(me.name) : <Icon name="person" size={22} />}</span>
           <span className="sr-only">Account</span>
         </button>
-        <h1 className="lt">{shown === "today" ? "Today" : shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
+        <h1 className="lt">{shown === "briefing" ? "Briefing" : shown === "today" ? "Today" : shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
           current={pinned.orgId}
@@ -249,7 +259,17 @@ export function App(props: {
         </div>
       ) : null}
       {shown === "today" ? (
-        <Today key={scope} api={api} name={me?.name ?? null} stillCurrent={stillCurrent} onTab={(t) => (setPage(null), setAskAt(null), setTab(t))} onBack={() => setPage(null)} />
+        <Today key={scope} api={api} name={me?.name ?? null} stillCurrent={stillCurrent} onTab={(t) => (setPage(null), setAskAt(null), setTab(t))} onBriefing={boss ? () => setPage({ id: "briefing", scope }) : undefined} />
+      ) : shown === "briefing" ? (
+        <Briefing
+          key={scope}
+          api={api}
+          appBase={pinned.appBase}
+          stillCurrent={stillCurrent}
+          onBack={() => setPage({ id: "today", scope })}
+          onTalk={(ask) => (setPage(null), setTalk(false), setTalkFrom(null), setTab("ask"), setAskAt({ id: null, title: "Business briefing", scope, ask }))}
+          openPage={(path) => void openPage(path)}
+        />
       ) : shown === "agents" ? (
         <Agents
           key={scope}
@@ -292,7 +312,9 @@ export function App(props: {
             api={api}
             stillCurrent={stillCurrent}
             openApprovals={() => setTab("approvals")}
-            openAt={askOpen}
+            openAt={askOpen?.ask ? null : askOpen}
+            askFirst={askOpen?.ask ?? null}
+            onAsked={() => setAskAt((at) => at && { ...at, ask: undefined })}
             onTalk={(c) => (setTalkFrom(c ? { ...c, scope } : null), setAskAt(null), setTalk(true))}
           />
         )
@@ -308,6 +330,10 @@ export function App(props: {
         />
       )}
       <nav className="tabs" aria-label="Sections">
+        <button className={shown === "today" || shown === "briefing" ? "on" : ""} aria-current={shown === "today" || shown === "briefing" ? "page" : undefined} onClick={() => (setAskAt(null), setPage({ id: "today", scope }))}>
+          <span className="ind"><Icon name="today" size={24} /></span>
+          Today
+        </button>
         {TABS.map((t) => {
           const badge = t.id === "approvals" && waiting?.scope === scope && waiting.count > 0 ? waiting.count : 0
           return (
@@ -332,7 +358,7 @@ export function App(props: {
             agents: agentCount?.scope === scope ? agentCount.count : null,
           }}
           onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
-          onOpen={(id) => { setAccount(false); setPage({ id, scope }) }}
+          onOpen={(id) => { setAccount(false); setAskAt((at) => (at?.id ? at : null)); setPage({ id, scope }) }}
           onDeleteAccount={() => { setAccount(false); openWeb("/delete-account") }}
           onSignOut={() => {
             // The session this phone held at the moment of sign-out: Core is asked to revoke it once

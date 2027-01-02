@@ -5,7 +5,7 @@ import { currentPlatform } from "../lib/platform"
 import { Icon } from "./icons"
 import { Sheet } from "./Sheet"
 
-export type AccountPage = "today" | "agents" | "settings"
+export type AccountPage = "today" | "briefing" | "agents" | "settings"
 
 /**
  * Who is signed in, as Core says (name, email, role in this workspace), the Agents and Settings

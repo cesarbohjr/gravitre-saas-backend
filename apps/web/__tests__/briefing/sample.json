@@ -1,0 +1,996 @@
+{
+ "version": 1,
+ "generated_at": "2027-01-01T08:02:00+00:00",
+ "window_days": 30,
+ "complete": false,
+ "summary": [
+  "14 tickets open for over a week. That's 14 of 37 open. The oldest is from December 8.",
+  "$48,200 is overdue. 9 invoices of 31 unpaid. The oldest was due November 3.",
+  "6 open deals are past their close date. $186,000 of $640,000 in open deals.",
+  "Going well: You won 24% more than the 30 days before.",
+  "Couldn't read Freshservice, so this is incomplete.",
+  "Nothing is connected for People."
+ ],
+ "coverage": {
+  "areas": [
+   {
+    "area": "sales",
+    "label": "Sales",
+    "state": "checked",
+    "apps": [
+     {
+      "app": "hubspot",
+      "label": "HubSpot",
+      "state": "checked",
+      "records": 214,
+      "counted": "214 deals",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     },
+     {
+      "app": "salesforce",
+      "label": "Salesforce",
+      "state": "checked",
+      "records": 187,
+      "counted": "187 deals",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     }
+    ]
+   },
+   {
+    "area": "finance",
+    "label": "Finance",
+    "state": "checked",
+    "apps": [
+     {
+      "app": "quickbooks",
+      "label": "QuickBooks",
+      "state": "checked",
+      "records": 96,
+      "counted": "96 invoices",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     }
+    ]
+   },
+   {
+    "area": "marketing",
+    "label": "Marketing",
+    "state": "checked",
+    "apps": [
+     {
+      "app": "google_ads",
+      "label": "Google Ads",
+      "state": "checked",
+      "records": 70,
+      "counted": "7 campaigns",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     }
+    ]
+   },
+   {
+    "area": "customers",
+    "label": "Customer service",
+    "state": "checked",
+    "apps": [
+     {
+      "app": "zendesk",
+      "label": "Zendesk",
+      "state": "checked",
+      "records": 143,
+      "counted": "143 tickets",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     }
+    ]
+   },
+   {
+    "area": "operations",
+    "label": "Operations",
+    "state": "checked",
+    "apps": [
+     {
+      "app": "gravitre",
+      "label": "Gravitre workflows",
+      "state": "checked",
+      "records": 128,
+      "counted": "128 workflow runs",
+      "reason": null,
+      "sign_in": false,
+      "read_at": "2027-01-01T08:02:00+00:00",
+      "connector": null
+     }
+    ]
+   },
+   {
+    "area": "engineering",
+    "label": "Engineering and IT",
+    "state": "couldnt_check",
+    "apps": [
+     {
+      "app": "freshservice",
+      "label": "Freshservice",
+      "state": "couldnt_check",
+      "records": null,
+      "counted": null,
+      "reason": "It needs to be signed in again.",
+      "sign_in": true,
+      "read_at": null,
+      "connector": "c-fresh"
+     }
+    ]
+   },
+   {
+    "area": "people",
+    "label": "People",
+    "state": "not_connected",
+    "apps": []
+   }
+  ],
+  "connected_but_not_read": []
+ },
+ "metrics": [
+  {
+   "id": "hubspot:open_pipeline",
+   "key": "open_pipeline",
+   "area": "sales",
+   "label": "Open deals",
+   "value": 640000.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "The amounts of deals still open, as recorded in the app.",
+   "source": "HubSpot",
+   "app": "hubspot",
+   "records_read": 214,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "hubspot:late_deals",
+   "key": "late_deals",
+   "area": "sales",
+   "label": "Deals past their close date",
+   "value": 186000.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Open deals whose close date has gone by.",
+   "source": "HubSpot",
+   "app": "hubspot",
+   "records_read": 214,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "hubspot:won",
+   "key": "won",
+   "area": "sales",
+   "label": "Won",
+   "value": 124000.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Last 30 days",
+   "before": 100000.0,
+   "change": 0.24,
+   "direction": "up",
+   "better": true,
+   "meaning": "The amounts of deals marked won.",
+   "source": "HubSpot",
+   "app": "hubspot",
+   "records_read": 214,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "hubspot:win_rate",
+   "key": "win_rate",
+   "area": "sales",
+   "label": "Deals won of those decided",
+   "value": 1.0,
+   "unit": "share",
+   "currency": null,
+   "period": "Last 30 days",
+   "before": 1.0,
+   "change": 0.0,
+   "direction": "steady",
+   "better": null,
+   "meaning": "10 won and 0 lost.",
+   "source": "HubSpot",
+   "app": "hubspot",
+   "records_read": 214,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "salesforce:open_pipeline",
+   "key": "open_pipeline",
+   "area": "sales",
+   "label": "Open deals",
+   "value": 582000.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "The amounts of deals still open, as recorded in the app.",
+   "source": "Salesforce",
+   "app": "salesforce",
+   "records_read": 187,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "quickbooks:unpaid",
+   "key": "unpaid",
+   "area": "finance",
+   "label": "Unpaid invoices",
+   "value": 158200.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "What customers still owe on sent invoices.",
+   "source": "QuickBooks",
+   "app": "quickbooks",
+   "records_read": 96,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "quickbooks:overdue",
+   "key": "overdue",
+   "area": "finance",
+   "label": "Overdue invoices",
+   "value": 48200.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Unpaid invoices whose due date has gone by.",
+   "source": "QuickBooks",
+   "app": "quickbooks",
+   "records_read": 96,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "zendesk:new_tickets",
+   "key": "new_tickets",
+   "area": "customers",
+   "label": "New tickets",
+   "value": 67,
+   "unit": "count",
+   "currency": null,
+   "period": "Last 30 days",
+   "before": 67,
+   "change": 0.0,
+   "direction": "steady",
+   "better": null,
+   "meaning": "Tickets created.",
+   "source": "Zendesk",
+   "app": "zendesk",
+   "records_read": 143,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "zendesk:open_tickets",
+   "key": "open_tickets",
+   "area": "customers",
+   "label": "Open tickets",
+   "value": 37,
+   "unit": "count",
+   "currency": null,
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Tickets not solved yet.",
+   "source": "Zendesk",
+   "app": "zendesk",
+   "records_read": 143,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "zendesk:waiting_tickets",
+   "key": "waiting_tickets",
+   "area": "customers",
+   "label": "Open for over a week",
+   "value": 14,
+   "unit": "count",
+   "currency": null,
+   "period": "Now",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Open tickets created more than 7 days ago.",
+   "source": "Zendesk",
+   "app": "zendesk",
+   "records_read": 143,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "google_ads:ad_spend",
+   "key": "ad_spend",
+   "area": "marketing",
+   "label": "Ad spend",
+   "value": 11900.0,
+   "unit": "money",
+   "currency": "USD",
+   "period": "Last 30 days",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "What the campaigns cost.",
+   "source": "Google Ads",
+   "app": "google_ads",
+   "records_read": 70,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "google_ads:clicks",
+   "key": "clicks",
+   "area": "marketing",
+   "label": "Clicks",
+   "value": 2100.0,
+   "unit": "count",
+   "currency": null,
+   "period": "Last 30 days",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Clicks on ads.",
+   "source": "Google Ads",
+   "app": "google_ads",
+   "records_read": 70,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "google_ads:conversions",
+   "key": "conversions",
+   "area": "marketing",
+   "label": "Conversions",
+   "value": 110.0,
+   "unit": "count",
+   "currency": null,
+   "period": "Last 30 days",
+   "before": null,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "Conversions as the ad platform counts them.",
+   "source": "Google Ads",
+   "app": "google_ads",
+   "records_read": 70,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  },
+  {
+   "id": "gravitre:failed_runs",
+   "key": "failed_runs",
+   "area": "operations",
+   "label": "Workflow runs that failed",
+   "value": 0.0,
+   "unit": "share",
+   "currency": null,
+   "period": "Last 30 days",
+   "before": 0.0,
+   "change": null,
+   "direction": null,
+   "better": null,
+   "meaning": "0 of 86 finished runs.",
+   "source": "Gravitre workflows",
+   "app": "gravitre",
+   "records_read": 128,
+   "confidence": "measured",
+   "as_of": "2027-01-01T08:02:00+00:00"
+  }
+ ],
+ "findings": [
+  {
+   "id": "zendesk:waiting_tickets",
+   "area": "customers",
+   "areas": [
+    "customers"
+   ],
+   "kind": "risk",
+   "title": "14 tickets open for over a week",
+   "detail": "That's 14 of 37 open. The oldest is from December 8.",
+   "why": "Long waits are where people give up or complain.",
+   "basis": "observed",
+   "urgency": 2,
+   "size": 0.3783783783783784,
+   "goal": {
+    "text": "Answer or solve the 14 tickets open for over a week in Zendesk",
+    "metric": "Tickets open for over a week",
+    "baseline": 14,
+    "target": 0,
+    "unit": "tickets",
+    "days": 30,
+    "needs": [
+     "Zendesk"
+    ]
+   },
+   "short": "tickets left waiting",
+   "chart": {
+    "kind": "share",
+    "part": 14,
+    "whole": 37,
+    "of": "open tickets",
+    "part_label": "Over a week",
+    "rest_label": "Newer",
+    "unit": "count",
+    "currency": null
+   },
+   "metrics": [
+    "zendesk:waiting_tickets",
+    "zendesk:open_tickets"
+   ],
+   "records": [
+    {
+     "id": "4000",
+     "name": "Can\u2019t export the March report",
+     "date": "2026-12-08",
+     "when": "From"
+    },
+    {
+     "id": "4001",
+     "name": "Invoice shows the wrong address",
+     "date": "2026-12-09",
+     "when": "From"
+    },
+    {
+     "id": "4002",
+     "name": "Login code never arrives",
+     "date": "2026-12-10",
+     "when": "From"
+    },
+    {
+     "id": "4003",
+     "name": "Refund for a double charge",
+     "date": "2026-12-11",
+     "when": "From"
+    },
+    {
+     "id": "4004",
+     "name": "App closes on upload",
+     "date": "2026-12-12",
+     "when": "From"
+    }
+   ],
+   "record_count": 14,
+   "records_label": "14 tickets",
+   "records_order": "Oldest first",
+   "sources": [
+    "Zendesk"
+   ],
+   "confidence": "measured"
+  },
+  {
+   "id": "quickbooks:overdue",
+   "area": "finance",
+   "areas": [
+    "finance"
+   ],
+   "kind": "risk",
+   "title": "$48,200 is overdue",
+   "detail": "9 invoices of 31 unpaid. The oldest was due November 3.",
+   "why": "This is money already earned. Collecting it needs no new sale.",
+   "basis": "observed",
+   "urgency": 2,
+   "size": 0.30467762326169406,
+   "goal": {
+    "text": "Collect the $48,200 overdue in QuickBooks",
+    "metric": "Overdue invoices",
+    "baseline": 48200.0,
+    "target": 0,
+    "unit": "USD",
+    "days": 30,
+    "needs": [
+     "QuickBooks"
+    ]
+   },
+   "short": "overdue invoices",
+   "chart": {
+    "kind": "share",
+    "part": 48200.0,
+    "whole": 158200.0,
+    "of": "still unpaid",
+    "part_label": "Overdue",
+    "rest_label": "Unpaid, not overdue",
+    "unit": "money",
+    "currency": "USD"
+   },
+   "metrics": [
+    "quickbooks:overdue",
+    "quickbooks:unpaid"
+   ],
+   "records": [
+    {
+     "id": "i0",
+     "name": "Invoice 2001",
+     "value": "$11,200",
+     "date": "2026-11-03",
+     "when": "Due"
+    },
+    {
+     "id": "i1",
+     "name": "Invoice 2002",
+     "value": "$9,000",
+     "date": "2026-11-08",
+     "when": "Due"
+    },
+    {
+     "id": "i2",
+     "name": "Invoice 2003",
+     "value": "$7,400",
+     "date": "2026-11-13",
+     "when": "Due"
+    },
+    {
+     "id": "i3",
+     "name": "Invoice 2004",
+     "value": "$6,100",
+     "date": "2026-11-18",
+     "when": "Due"
+    },
+    {
+     "id": "i4",
+     "name": "Invoice 2005",
+     "value": "$5,200",
+     "date": "2026-11-23",
+     "when": "Due"
+    }
+   ],
+   "record_count": 9,
+   "records_label": "9 invoices",
+   "records_order": "Largest first",
+   "sources": [
+    "QuickBooks"
+   ],
+   "confidence": "measured"
+  },
+  {
+   "id": "hubspot:late_deals",
+   "area": "sales",
+   "areas": [
+    "sales"
+   ],
+   "kind": "risk",
+   "title": "6 open deals are past their close date",
+   "detail": "$186,000 of $640,000 in open deals.",
+   "why": "A forecast that counts them is too high until each one is updated or closed.",
+   "basis": "observed",
+   "urgency": 2,
+   "size": 0.290625,
+   "goal": {
+    "text": "Update or close the 6 open deals past the close date in HubSpot",
+    "metric": "Open deals past their close date",
+    "baseline": 6,
+    "target": 0,
+    "unit": "deals",
+    "days": 30,
+    "needs": [
+     "HubSpot"
+    ]
+   },
+   "short": "late deals",
+   "chart": {
+    "kind": "share",
+    "part": 186000.0,
+    "whole": 640000.0,
+    "of": "in open deals",
+    "part_label": "Past the close date",
+    "rest_label": "The other open deals",
+    "unit": "money",
+    "currency": "USD"
+   },
+   "metrics": [
+    "hubspot:late_deals",
+    "hubspot:open_pipeline"
+   ],
+   "records": [
+    {
+     "id": "0",
+     "name": "Harbor Foods renewal",
+     "value": "$62,000",
+     "date": "2026-12-04",
+     "when": "Due"
+    },
+    {
+     "id": "1",
+     "name": "Alder Clinic rollout",
+     "value": "$48,000",
+     "date": "2026-12-11",
+     "when": "Due"
+    },
+    {
+     "id": "2",
+     "name": "Kestrel Logistics",
+     "value": "$31,000",
+     "date": "2026-12-18",
+     "when": "Due"
+    },
+    {
+     "id": "3",
+     "name": "Brightway Dental",
+     "value": "$22,000",
+     "date": "2026-12-21",
+     "when": "Due"
+    },
+    {
+     "id": "4",
+     "name": "Mill Lane Studio",
+     "value": "$14,000",
+     "date": "2026-12-23",
+     "when": "Due"
+    }
+   ],
+   "record_count": 6,
+   "records_label": "6 deals",
+   "records_order": "Largest first",
+   "sources": [
+    "HubSpot"
+   ],
+   "confidence": "measured"
+  },
+  {
+   "id": "google_ads:no_conversions",
+   "area": "marketing",
+   "areas": [
+    "marketing"
+   ],
+   "kind": "risk",
+   "title": "2 campaigns spent money without a conversion",
+   "detail": "$3,400 of $11,900 in the last 30 days.",
+   "why": "Either the money isn't working or conversions aren't being counted there. Check which before cutting it.",
+   "basis": "observed",
+   "urgency": 2,
+   "size": 0.2857142857142857,
+   "goal": {
+    "text": "Get a conversion from, or stop, the 2 campaigns without one in Google Ads",
+    "metric": "Ad spend without a conversion",
+    "baseline": 3400.0,
+    "target": 0,
+    "unit": "USD",
+    "days": 30,
+    "needs": [
+     "Google Ads"
+    ]
+   },
+   "short": "ad spend without a conversion",
+   "chart": {
+    "kind": "share",
+    "part": 3400.0,
+    "whole": 11900.0,
+    "of": "spent",
+    "part_label": "Without a conversion",
+    "rest_label": "The other campaigns",
+    "unit": "money",
+    "currency": "USD"
+   },
+   "metrics": [
+    "google_ads:ad_spend",
+    "google_ads:conversions"
+   ],
+   "records": [
+    {
+     "id": "c0",
+     "name": "Spring trial offer",
+     "value": "$2,200"
+    },
+    {
+     "id": "c1",
+     "name": "Partner webinar",
+     "value": "$1,200"
+    }
+   ],
+   "record_count": 2,
+   "records_label": "2 campaigns",
+   "records_order": "Largest first",
+   "sources": [
+    "Google Ads"
+   ],
+   "confidence": "measured"
+  },
+  {
+   "id": "hubspot:open_pipeline_differs",
+   "area": "sales",
+   "areas": [
+    "sales"
+   ],
+   "kind": "conflict",
+   "title": "HubSpot and Salesforce disagree on open deals",
+   "detail": "HubSpot has $640,000, Salesforce has $582,000. They are shown apart, not added.",
+   "why": "If both should hold the same records, one of them is out of date, and no total is safe to report until you know which.",
+   "basis": "observed",
+   "urgency": 2,
+   "size": 0.090625,
+   "goal": null,
+   "short": "the open deals two apps disagree on",
+   "chart": {
+    "kind": "compare",
+    "rows": [
+     {
+      "label": "HubSpot",
+      "value": 640000.0
+     },
+     {
+      "label": "Salesforce",
+      "value": 582000.0
+     }
+    ],
+    "unit": "money",
+    "currency": "USD",
+    "change": false
+   },
+   "metrics": [
+    "hubspot:open_pipeline",
+    "salesforce:open_pipeline"
+   ],
+   "records": [
+    {
+     "id": "0",
+     "name": "HubSpot: Harbor Foods renewal",
+     "value": "$62,000",
+     "date": "2026-12-04",
+     "when": "Due"
+    },
+    {
+     "id": "s0",
+     "name": "Salesforce: Opportunity 1",
+     "value": "$58,200",
+     "date": "2027-01-31",
+     "when": "Due"
+    },
+    {
+     "id": "1",
+     "name": "HubSpot: Alder Clinic rollout",
+     "value": "$48,000",
+     "date": "2026-12-11",
+     "when": "Due"
+    },
+    {
+     "id": "s1",
+     "name": "Salesforce: Opportunity 2",
+     "value": "$58,200",
+     "date": "2027-01-31",
+     "when": "Due"
+    },
+    {
+     "id": "o0",
+     "name": "HubSpot: Open deal 1",
+     "value": "$45,400",
+     "date": "2027-01-21",
+     "when": "Due"
+    }
+   ],
+   "record_count": 26,
+   "records_label": "26 open deals",
+   "records_order": "The largest of each",
+   "sources": [
+    "HubSpot",
+    "Salesforce"
+   ],
+   "confidence": "measured"
+  },
+  {
+   "id": "hubspot:won",
+   "area": "sales",
+   "areas": [
+    "sales"
+   ],
+   "kind": "strength",
+   "title": "You won 24% more than the 30 days before",
+   "detail": "$124,000 in the last 30 days, $100,000 in the 30 before.",
+   "why": "Worth knowing what made the difference.",
+   "basis": "observed",
+   "urgency": 1,
+   "size": 0.24,
+   "goal": null,
+   "short": "fewer deals won",
+   "chart": {
+    "kind": "compare",
+    "rows": [
+     {
+      "label": "Last 30 days",
+      "value": 124000.0
+     },
+     {
+      "label": "30 days before",
+      "value": 100000.0
+     }
+    ],
+    "unit": "money",
+    "currency": "USD",
+    "change": true
+   },
+   "metrics": [
+    "hubspot:won"
+   ],
+   "records": [
+    {
+     "id": "w05",
+     "name": "Won deal 1",
+     "value": "$12,400",
+     "date": "2026-12-27",
+     "when": "Closed"
+    },
+    {
+     "id": "w16",
+     "name": "Won deal 2",
+     "value": "$12,400",
+     "date": "2026-12-26",
+     "when": "Closed"
+    },
+    {
+     "id": "w27",
+     "name": "Won deal 3",
+     "value": "$12,400",
+     "date": "2026-12-25",
+     "when": "Closed"
+    },
+    {
+     "id": "w38",
+     "name": "Won deal 4",
+     "value": "$12,400",
+     "date": "2026-12-24",
+     "when": "Closed"
+    },
+    {
+     "id": "w49",
+     "name": "Won deal 5",
+     "value": "$12,400",
+     "date": "2026-12-23",
+     "when": "Closed"
+    }
+   ],
+   "record_count": 10,
+   "records_label": "10 deals",
+   "records_order": "Largest first",
+   "sources": [
+    "HubSpot"
+   ],
+   "confidence": "measured"
+  }
+ ],
+ "recommendations": [
+  {
+   "id": "zendesk:waiting_tickets",
+   "area": "customers",
+   "title": "Answer or solve the 14 tickets open for over a week in Zendesk",
+   "because": "14 tickets open for over a week. That's 14 of 37 open. The oldest is from December 8.",
+   "why_this_place": "Worth acting on soon, touches part of what was measured, has a clear next step, every record was read.",
+   "goal": {
+    "text": "Answer or solve the 14 tickets open for over a week in Zendesk",
+    "metric": "Tickets open for over a week",
+    "baseline": 14,
+    "target": 0,
+    "unit": "tickets",
+    "days": 30,
+    "needs": [
+     "Zendesk"
+    ]
+   },
+   "finding_id": "zendesk:waiting_tickets",
+   "why_it_matters": "Long waits are where people give up or complain.",
+   "advisory_only": true
+  },
+  {
+   "id": "quickbooks:overdue",
+   "area": "finance",
+   "title": "Collect the $48,200 overdue in QuickBooks",
+   "because": "$48,200 is overdue. 9 invoices of 31 unpaid. The oldest was due November 3.",
+   "why_this_place": "Worth acting on soon, touches part of what was measured, has a clear next step, every record was read.",
+   "goal": {
+    "text": "Collect the $48,200 overdue in QuickBooks",
+    "metric": "Overdue invoices",
+    "baseline": 48200.0,
+    "target": 0,
+    "unit": "USD",
+    "days": 30,
+    "needs": [
+     "QuickBooks"
+    ]
+   },
+   "finding_id": "quickbooks:overdue",
+   "why_it_matters": "This is money already earned. Collecting it needs no new sale.",
+   "advisory_only": true
+  },
+  {
+   "id": "hubspot:late_deals",
+   "area": "sales",
+   "title": "Update or close the 6 open deals past the close date in HubSpot",
+   "because": "6 open deals are past their close date. $186,000 of $640,000 in open deals.",
+   "why_this_place": "Worth acting on soon, touches part of what was measured, has a clear next step, every record was read.",
+   "goal": {
+    "text": "Update or close the 6 open deals past the close date in HubSpot",
+    "metric": "Open deals past their close date",
+    "baseline": 6,
+    "target": 0,
+    "unit": "deals",
+    "days": 30,
+    "needs": [
+     "HubSpot"
+    ]
+   },
+   "finding_id": "hubspot:late_deals",
+   "why_it_matters": "A forecast that counts them is too high until each one is updated or closed.",
+   "advisory_only": true
+  },
+  {
+   "id": "google_ads:no_conversions",
+   "area": "marketing",
+   "title": "Get a conversion from, or stop, the 2 campaigns without one in Google Ads",
+   "because": "2 campaigns spent money without a conversion. $3,400 of $11,900 in the last 30 days.",
+   "why_this_place": "Worth acting on soon, touches part of what was measured, has a clear next step, every record was read.",
+   "goal": {
+    "text": "Get a conversion from, or stop, the 2 campaigns without one in Google Ads",
+    "metric": "Ad spend without a conversion",
+    "baseline": 3400.0,
+    "target": 0,
+    "unit": "USD",
+    "days": 30,
+    "needs": [
+     "Google Ads"
+    ]
+   },
+   "finding_id": "google_ads:no_conversions",
+   "why_it_matters": "Either the money isn't working or conversions aren't being counted there. Check which before cutting it.",
+   "advisory_only": true
+  },
+  {
+   "id": "hubspot:open_pipeline_differs",
+   "area": "sales",
+   "title": "Look into this: HubSpot and Salesforce disagree on open deals",
+   "because": "HubSpot and Salesforce disagree on open deals. HubSpot has $640,000, Salesforce has $582,000. They are shown apart, not added.",
+   "why_this_place": "Worth acting on soon, touches part of what was measured, needs looking into first, every record was read.",
+   "goal": null,
+   "finding_id": "hubspot:open_pipeline_differs",
+   "why_it_matters": "If both should hold the same records, one of them is out of date, and no total is safe to report until you know which.",
+   "advisory_only": true
+  }
+ ],
+ "no_action": "You can leave all of this as it is. Nothing is changed unless you start it.",
+ "limits": [
+  "Figures come from your apps' own records. Gravitre hasn't corrected them.",
+  "Things that happen together are shown together. That doesn't mean one caused the other."
+ ]
+}

@@ -97,6 +97,9 @@ export type GoalPrefill = Pick<GoalTemplate, "objective"> & {
   metric?: string
   systems?: string[]
   frequency?: string
+  /** Only numbers read from the workspace's own records. The person can change them before saving. */
+  start?: number
+  target?: number
 }
 
 // Department scenes shared with the agents roster (Workspace design).
@@ -123,7 +126,7 @@ export function GoalWorkflowWizard({
   onGoalSaved?: () => void
   /** Continue setting up a saved goal instead of starting a new one. */
   initialGoal?: GoalRecord | null
-  /** Prefill a new goal from a goal template or a suggestion (text only, never numbers). */
+  /** Prefill a new goal from a goal template (text only) or a suggestion from the records. */
   template?: GoalPrefill | null
 }) {
   const router = useRouter()
@@ -198,8 +201,8 @@ export function GoalWorkflowWizard({
       setPriority(g?.priority?.toLowerCase() || "medium")
       setFrequency(g?.frequency?.toLowerCase() || template?.frequency || "once")
       setMetric(m?.metric ?? template?.metric ?? "")
-      setStart(m?.start !== null && m?.start !== undefined ? String(m.start) : "")
-      setTarget(m?.target !== null && m?.target !== undefined ? String(m.target) : "")
+      setStart(m?.start !== null && m?.start !== undefined ? String(m.start) : template?.start !== undefined ? String(template.start) : "")
+      setTarget(m?.target !== null && m?.target !== undefined ? String(m.target) : template?.target !== undefined ? String(template.target) : "")
       setDueDate(m?.dueDate ?? "")
       setSystems(g?.connectedSystems ?? template?.systems ?? [])
       setPauseBefore(

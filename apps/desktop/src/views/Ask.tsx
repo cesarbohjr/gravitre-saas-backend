@@ -11,6 +11,7 @@ import { RichText } from "../components/RichText"
 import { AgentChip, clipboardAttachment, Composer, withAttachments, type Attachment } from "../components/Composer"
 import { STARTERS } from "./Home"
 import { useAgentName, VoiceStage } from "./Voice"
+import { readAloud } from "../lib/read-aloud"
 import { errorText } from "../lib/receipt"
 
 type Msg = {
@@ -67,6 +68,8 @@ export function Ask() {
   const search = useRef<HTMLInputElement>(null)
   const abort = useRef<AbortController | null>(null)
   const sentInitial = useRef<string | null>(null)
+  const aloud = useRef<(() => void) | null>(null)
+  useEffect(() => () => aloud.current?.(), [])
 
   const loadConvs = useCallback(
     async (term = q) => {
@@ -101,6 +104,7 @@ export function Ask() {
   const openConv = useCallback(
     async (id: string | null) => {
       abort.current?.abort()
+      aloud.current?.()
       setConvId(id)
       setVoice(false)
       setAttached([])
@@ -131,11 +135,12 @@ export function Ask() {
   }, [msgs])
 
   const send = useCallback(
-    async (text: string, opts: { fresh?: boolean } = {}) => {
+    async (text: string, opts: { fresh?: boolean; aloud?: boolean } = {}) => {
       const t = text.trim()
       if (!t || busy) return
       const files = opts.fresh ? [] : attachments
       const message = withAttachments(t, files)
+      aloud.current?.()
       setDraft("")
       setAttachments([])
       if (files.length) setAttached((prev) => [...prev, ...files.map((f) => ({ ...f, at: new Date().toISOString() }))])
@@ -152,6 +157,8 @@ export function Ask() {
       // conversation was still being started stays unsent rather than being asked in the next workspace.
       const inScope = scopeCheck()
       try {
+        const spoken = Boolean(opts.aloud) && (await api.voiceStatus().catch(() => null))?.enabled === true
+        if (!inScope()) return
         if (!id) {
           const conv = await api.createConversation(t)
           if (!inScope()) return
@@ -160,7 +167,7 @@ export function Ask() {
           setConvs((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)])
         }
         const result = await api.chat(
-          { history, message, conversationId: id, agentId: chosenAgentId || null },
+          { history, message, conversationId: id, agentId: chosenAgentId || null, spoken },
           {
             onText: (sofar) => patch({ text: sofar, thinking: false }),
             onStatus: (status) => patch({ status }),
@@ -168,6 +175,7 @@ export function Ask() {
           ctl.signal,
         )
         patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, sources: result.sources, pending: result.pendingTask })
+        if (spoken && inScope() && !ctl.signal.aborted) aloud.current = readAloud(api, result.text)
         if (result.pendingTask) void refresh("approvals")
         void loadConvs()
       } catch (err) {
@@ -188,7 +196,7 @@ export function Ask() {
   useEffect(() => {
     if (nav.ask && sentInitial.current !== nav.ask) {
       sentInitial.current = nav.ask
-      void send(nav.ask, { fresh: true })
+      void send(nav.ask, { fresh: true, aloud: nav.aloud })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav.ask])

@@ -4,7 +4,7 @@ import type { GoalPrefill } from "@/components/gravitre/goal-workflow-wizard"
 /** One suggestion, handed from the briefing to the New goal form in this tab. It can name amounts, so it isn't put in the address. */
 const KEY = "gravitre:suggested-goal"
 
-export function suggestGoal(goal: { objective: string; area: string; metric?: string }): void {
+export function suggestGoal(goal: { objective: string; area: string; metric?: string; start?: number; target?: number }): void {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(goal))
   } catch {
@@ -15,10 +15,11 @@ export function suggestGoal(goal: { objective: string; area: string; metric?: st
 /** Read once, so going back to Goals later doesn't open the form again. */
 export function takeSuggestedGoal(): GoalPrefill | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as { objective?: unknown; area?: string; metric?: string } | null
+    const kept = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as { objective?: unknown; area?: string; metric?: string; start?: unknown; target?: unknown } | null
     sessionStorage.removeItem(KEY)
     if (!kept || typeof kept.objective !== "string") return null
-    return { objective: kept.objective, department: departmentId(kept.area === "customers" ? "support" : kept.area), metric: kept.metric }
+    const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
+    return { start: number(kept.start), target: number(kept.target), objective: kept.objective, department: departmentId(kept.area === "customers" ? "support" : kept.area), metric: kept.metric }
   } catch {
     return null
   }

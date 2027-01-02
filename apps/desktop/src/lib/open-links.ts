@@ -7,7 +7,7 @@
 import type { Nav, View } from "../store"
 import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
 
-const VIEWS: readonly View[] = ["home", "ask", "voice", "assign", "appr", "act", "settings"]
+const VIEWS: readonly View[] = ["home", "brief", "ask", "voice", "assign", "appr", "act", "settings"]
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
 export type OpenLink = { view: View; select: string | null; orgId: string | null }

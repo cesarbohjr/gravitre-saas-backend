@@ -194,6 +194,7 @@ type Cmd = { head?: string; t?: string; k?: string; icon?: IconName; run?: () =>
 
 export const VIEW_KEYS: [View, string, IconName, string][] = [
   ["home", "Home", "home", "1"],
+  ["brief", "Briefing", "spark", "7"],
   ["ask", "Ask", "ask", "2"],
   ["assign", "Assignments", "assign", "3"],
   ["appr", "Approvals", "appr", "4"],

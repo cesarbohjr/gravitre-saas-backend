@@ -113,3 +113,17 @@ test("the side panel still can, and a page script can still ask for what it need
   await y.ask({ type: "ENRICH", payload: { fullName: "Dana" } }, PAGE)
   assert.ok(y.requests.length > 0, "ENRICH from a page script still reaches Gravitre")
 })
+
+test("the briefing is asked for only in the workspace on screen, and never by a web page", async () => {
+  const panel = { id: "extid", url: "chrome-extension://extid/sidepanel.html" }
+  for (const type of ["GET_BRIEFING", "READ_BUSINESS"]) {
+    const x = load({ accessToken: "tok", orgId: "org_b", apiBase: API, appBase: "https://gravitre.app" })
+    assert.equal((await x.ask({ type, orgId: "org_a" }, panel)).ok, false, type)
+    assert.deepEqual(x.requests, [], "a switched workspace is not asked")
+    const page = await x.ask({ type, orgId: "org_b" }, { id: "extid", url: "https://evil.example/", tab: { id: 1 } })
+    assert.notEqual(page?.ok, true, type)
+    assert.deepEqual(x.requests, [], "a web page's script is not answered")
+    await x.ask({ type, orgId: "org_b" }, panel)
+    assert.ok(x.requests[0]?.includes("/api/intelligence/overview"), type)
+  }
+})

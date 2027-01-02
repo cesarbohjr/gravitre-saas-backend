@@ -366,7 +366,7 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .chat { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; flex: 1; align-content: start; }
 .chat .msg { padding: 0; }
 .chat .msg.user { display: flex; justify-content: flex-end; text-align: left; }
-.chat .msg.user .bub { display: block; max-width: 82%; margin: 0; padding: 12px 16px; border-radius: 22px 22px 6px 22px; background: var(--br); color: var(--onbr); font-size: 17px; }
+.chat .msg.user .bub { white-space: pre-line; display: block; max-width: 82%; margin: 0; padding: 12px 16px; border-radius: 22px 22px 6px 22px; background: var(--br); color: var(--onbr); font-size: 17px; }
 .chat .msg.ai { display: flex; gap: 12px; align-items: flex-start; }
 .ai-av { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--s1); box-shadow: 0 0 0 1px var(--bd); color: var(--br); flex: none; }
 .ai-body { flex: 1; min-width: 0; display: grid; gap: 10px; }
@@ -736,3 +736,17 @@ ul.d-rows, ol.d-rows { list-style: none; padding: 0; }
 .exact pre { margin: 0 0 8px; max-height: 40vh; overflow: auto; font: inherit; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 /* A long value wraps under itself, so it never reads as another field. */
 .exact pre span { display: block; min-height: 1em; padding-left: 18px; text-indent: -18px; }
+
+/* Business briefing, under Today (shared with the website: apps/web/components/briefing) */
+.td-brief { display: flex; align-items: center; gap: 14px; width: 100%; margin: 14px 0 0; padding: 10px; border: 1px solid var(--bd); border-radius: 18px; background: var(--s1); color: var(--t1); text-align: left; font: inherit; }
+.td-brief img { width: 76px; height: 50px; object-fit: cover; border-radius: 10px; flex: none; }
+.td-brief > span { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.td-brief b { font-size: 16px; font-weight: 600; }
+.td-brief > span > span { font-size: 14px; color: var(--t2); }
+.brief-nav { gap: 10px; }
+.brief-nav p { flex: 1; margin: 0; font-size: 13.5px; }
+.brief-nav p:focus { outline: none; }
+.brief-logo { object-fit: contain; display: block; border-radius: 3px; }
+.brief-logo.plate-ink { background: #141513; }
+.brief-logo.plate-bone { background: #f4f4f1; }
+.brief-letter { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; border-radius: 4px; background: var(--s2); }

@@ -29,6 +29,19 @@ export function applyTheme(choice: ThemeChoice, root: HTMLElement | null = typeo
   else root.dataset.theme = choice
 }
 
+/** Whether the page is dark now: the choice, or the phone's own setting. */
+export function darkNow(): boolean {
+  const chosen = readTheme()
+  return chosen === "system" ? typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches : chosen === "dark"
+}
+
+export function onDark(changed: () => void): () => void {
+  if (typeof matchMedia !== "function") return () => {}
+  const scheme = matchMedia("(prefers-color-scheme: dark)")
+  scheme.addEventListener?.("change", changed)
+  return () => scheme.removeEventListener?.("change", changed)
+}
+
 export function saveTheme(choice: ThemeChoice, store: Pick<Storage, "setItem" | "removeItem"> | null = storage()): void {
   if (choice === "system") store?.removeItem(THEME_KEY)
   else store?.setItem(THEME_KEY, choice)

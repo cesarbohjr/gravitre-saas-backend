@@ -1048,7 +1048,8 @@ def briefing(case: dict, result: dict) -> None:
     def analysed(**there) -> dict:
         app(**there)
         before = [charged(), writes(), models()]
-        first, again = ask(who), ask(who)
+        with ThreadPoolExecutor(2) as both:  # At the same moment, as a double click does.
+            first, again = both.map(ask, [who, who])
         sweep, seen, started = first.json()["sweep"]["id"], [], None
         end = time.time() + 150
         while time.time() < end:
@@ -1066,6 +1067,22 @@ def briefing(case: dict, result: dict) -> None:
                 "briefing": j.call("GET", "/api/intelligence/overview", who, org=org).json()["briefing"], "id": sweep}
 
     seen = result["briefing"] = {"whole": analysed(slow=0.5), "zendesk_down": analysed(down=["zendesk"]), "member_asks": ask(member).status_code}
+    # One that was cut off, as when its server stops, is failed by the server's own recovery and can be asked for again.
+    before, cut = charged(), ask(who).json()["sweep"]["id"]
+    put("UPDATE intelligence_overview_sweeps SET status='running', started_at=now() - interval '31 minutes' WHERE id=%s", cut)
+    failed = j.until("the cut-off analysis to be failed", 150, lambda: next((r["status"] for r in j.rows("SELECT status FROM intelligence_overview_sweeps WHERE id=%s AND status<>'running'", cut)), None), 1)
+    seen["after_a_failure"] = {"status": failed, "cut": cut, "counted": charged()["n"] - before["n"], "again": analysed()}
+    # Its first recommendation, saved as a Goal as the New goal form does, then planned and accepted. Nothing starts and no app is changed until a run is approved.
+    advice = next(r for r in seen["whole"]["briefing"]["recommendations"] if r["id"] == "hubspot:won")["goal"]
+    still = lambda: [writes(), j.rows("SELECT count(*) AS n FROM workflow_runs WHERE org_id=%s", org)[0]["n"]]  # noqa: E731
+    resting = still()
+    goal = j.call("POST", "/api/goals", who, org=org, ok=(200, 201), body={"objective": f"{advice['text']} within {advice['days']} days", "status": "draft", "priority": "medium", "frequency": "once", "connectedSystems": [],
+                  "successMetrics": {"metric": advice["metric"], "start": advice["baseline"], "target": advice["target"], "pauseBefore": ["email"]}}).json()["goal"]
+    plan = j.call("POST", f"/api/goals/{goal['id']}/generate-plan", who, org=org, body={"objective": goal["objective"], "context": "", "constraints": []}).json()
+    accepted = j.call("PATCH", f"/api/goals/{goal['id']}", who, org=org, body={"status": "active"}).json()["goal"]
+    kept = j.call("GET", f"/api/goals/{goal['id']}", who, org=org).json()
+    seen["goal"] = {"advice": advice, "saved": goal, "plan": plan, "accepted": accepted["status"], "kept": kept, "before": resting, "after": still(),
+                    "member": j.call("GET", "/api/intelligence/overview", member, org=org).json()["briefing"]}
     page = j.call("GET", "/api/intelligence/overview", member, org=org).json()
     seen["member_sees"] = [page["briefing"], page["latest_sweep"]["status"], "Acme" in json.dumps(page) or "Deal 1" in json.dumps(page),
                            "briefing" in j.call("GET", f"/api/intelligence/overview/sweeps/{seen['whole']['id']}", member, org=org).json()["sweep"]["results"]]
@@ -1086,6 +1103,25 @@ def briefing(case: dict, result: dict) -> None:
     j.check("an_app_that_does_not_answer_is_named_and_the_rest_still_count", down["status"] == "partial" and any("Zendesk" in line and "incomplete" in line for line in down["briefing"]["summary"])
             and not any(m["app"] == "zendesk" for m in down["briefing"]["metrics"]) and any(m["app"] == "hubspot" for m in down["briefing"]["metrics"]), down)
     j.check("only_owners_and_admins_see_the_briefing", seen["member_asks"] == 403 and seen["member_sees"] == [None, "partial", False, False] and seen["stranger"] == 403, seen)
+    redo = seen["after_a_failure"]
+    j.check("an_analysis_that_was_cut_off_can_be_asked_for_again", redo["status"] == "failed" and redo["counted"] == 1 and redo["again"]["id"] != redo["cut"] and redo["again"]["status"] in ("completed", "partial")
+            and redo["again"]["after"][0]["n"] - redo["again"]["before"][0]["n"] == 1, redo)
+    made = seen["goal"]
+    j.check("a_recommendation_becomes_a_goal_with_its_numbers_and_starts_nothing", made["saved"]["status"] == "draft" and made["accepted"] == "active" and made["before"] == made["after"]
+            and (advice["baseline"], advice["target"]) == (1000, 5000) and '"start": 1000' in json.dumps(made["kept"]) and '"target": 5000' in json.dumps(made["kept"]), made)
+    # The same, as people do it on the website.
+    app(slow=1.5)
+    was, paid, resting = role_of(case, case["reviewer"]), charged()["n"], still()
+    role_of(case, case["reviewer"], "member")
+    page = seen["page"] = j.browser(case, "briefing", "none")
+    role_of(case, case["reviewer"], was)
+    first = j.call("GET", "/api/intelligence/overview", who, org=org).json()["briefing"]
+    offered = next(r for r in first["recommendations"] if r["finding_id"] == first["findings"][0]["id"])
+    j.check("the_page_shows_the_briefing_being_read_then_what_it_says", page["asked"] == [202] and charged()["n"] == paid + 1 and "Reading again" in page["during"] and first["findings"][0]["title"] in page["briefing"]
+            and all(a["label"] in page["briefing"] for x in first["coverage"]["areas"] for a in x["apps"]), page)
+    j.check("its_first_advice_fills_in_the_goal_form_and_saves_nothing", page["goal"][0] == f"{offered['goal']['text']} within {offered['goal']['days']} days"
+            and page["goal"][1] == offered["goal"]["metric"] and [float(v) for v in page["goal"][2:4]] == [offered["goal"]["baseline"], offered["goal"]["target"]] and still() == resting, page)
+    j.check("a_member_is_told_who_the_briefing_is_for_and_sees_none_of_it", not any(f["title"] in page["member"] for f in first["findings"]), page)
     app(hubspot=[], salesforce=[], zendesk=[])
 
 

@@ -100,6 +100,8 @@ export interface GravitreAIAgentScope {
 export interface GravitreAIComposerIntent {
   text: string
   submit: boolean
+  /** The person asked to talk, so the answer is read aloud where Voice is available. */
+  voice: boolean
   nonce: number
 }
 
@@ -108,6 +110,7 @@ export interface GravitreAISummonOptions {
   presentation?: GravitrePresentationInput
   composerText?: string
   submit?: boolean
+  voice?: boolean
   selected?: GravitreAISelectedEntity | null
   agentScope?: GravitreAIAgentScope | null
 }
@@ -389,6 +392,7 @@ export function GravitreAIWorkspaceProvider({ children }: { children: ReactNode 
         setComposerIntent({
           text,
           submit: Boolean(options?.submit),
+          voice: Boolean(options?.voice),
           nonce: composerNonceRef.current,
         })
       }

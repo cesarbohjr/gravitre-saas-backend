@@ -13,7 +13,7 @@ from typing import Any
 from app.connectors.constants import normalize_environment_name
 from app.connectors.repository import get_connector
 from app.core.logging import get_logger
-from app.services.business_assessment import WINDOW_DAYS, Reading, moment, number
+from app.services.business_assessment import SIGN_IN, WINDOW_DAYS, Reading, moment, number
 
 logger = get_logger(__name__)
 ACTOR = "business-assessment"
@@ -43,6 +43,7 @@ class Source:
     newest_first: bool = False
     old_open_known: bool = True
     note: str | None = None
+    total: Callable[[Any], Any] = lambda _: None  # How many the app says there are, when it says.
     plain: Callable[[datetime], dict[str, Any]] | None = None  # What to ask for when the app has no such field.
 
 
@@ -144,7 +145,7 @@ def _google_ads(x: dict[str, Any]) -> dict[str, Any] | None:
     if not moment(x.get("date")):
         return None
     return {"id": x.get("campaign_id"), "name": x.get("campaign_name"), "day": moment(x.get("date")), "amount": None if micros is None else micros / 1_000_000,
-            "currency": "", "clicks": number(x.get("clicks")), "conversions": number(x.get("conversions"))}
+            "currency": _currency(x.get("currency_code")) or "", "clicks": number(x.get("clicks")), "conversions": number(x.get("conversions"))}
 
 
 def _greenhouse(j: dict[str, Any]) -> dict[str, Any] | None:
@@ -162,11 +163,13 @@ def _paged(rows: list[Any] | None, asked: dict[str, Any], limit: int = 100) -> P
     return rows, None if whole else {"page": asked.get("page", 1) + 1}, whole
 
 
-def _hubspot_page(d: Any, _: dict[str, Any]) -> Page:
+def _hubspot_page(d: Any, asked: dict[str, Any]) -> Page:
     rows, total = _rows(d, "results"), d.get("total") if isinstance(d, dict) else None
+    if rows == [] and asked.get("after"):
+        return rows, None, d.get("truncated") is False  # The list ended exactly at the page before; its total says whether that was all.
     if not rows and total != 0:
         return None, None, False  # HubSpot always says how many there are.
-    return rows, None, d.get("truncated") is False and (total is None or len(rows) >= total)
+    return rows, {"after": d["after"]} if d.get("after") else None, d.get("truncated") is False
 
 
 def _quickbooks_page(d: Any, _: dict[str, Any]) -> Page:
@@ -215,10 +218,10 @@ def _salesforce_query(now: datetime, *, currency: str = "") -> dict[str, Any]:
 
 SOURCES = (
     Source("hubspot", "HubSpot", "sales", "deals", "hubspot.deals.search",
-           lambda now: {"max_records": MAX_ROWS, "properties": ["dealname", "amount", "deal_currency_code", "closedate", "hs_is_closed", "hs_is_closed_won"],
+           lambda now: {"max_records": 100, "properties": ["dealname", "amount", "deal_currency_code", "closedate", "hs_is_closed", "hs_is_closed_won"],
                         "filter_groups": [{"filters": [{"propertyName": "hs_is_closed", "operator": "EQ", "value": "false"}]},
                                           {"filters": [{"propertyName": "closedate", "operator": "GTE", "value": str(int((now - timedelta(days=2 * WINDOW_DAYS)).timestamp() * 1000))}]}]},
-           _hubspot_page, _hubspot),
+           _hubspot_page, _hubspot, total=lambda d: d.get("total")),
     Source("salesforce", "Salesforce", "sales", "deals", "salesforce.query",
            lambda now: _salesforce_query(now, currency=", CurrencyIsoCode"),
            lambda d, _: _full(_rows(d, "results", "records"), MAX_ROWS) if (d.get("results") or {}).get("done") is True else (_rows(d, "results", "records"), None, False),
@@ -251,19 +254,23 @@ def _read(source: Source, invoke: Callable[[str, dict[str, Any]], Any], now: dat
         made.reason = "There wasn't time to read it."
         return made
     try:
+        said = 0
         for _ in range(MAX_PAGES):
             result = invoke(source.action, params)
             if not result.success and "INVALID_FIELD" in str(result.error_message) and source.plain:
                 params = source.plain(now)
                 result = invoke(source.action, params)
             if not result.success:
-                made.reason = "It needs to be signed in again." if "auth" in str(result.error_code or "").lower() else "It didn't answer."
+                made.reason = SIGN_IN if "auth" in str(result.error_code or "").lower() else "It didn't answer."
                 return made
             rows, following, whole = source.page(result.data, params)
             if rows is None:
                 made.reason = UNREADABLE
                 return made
             raw += rows
+            counted = source.total(result.data)
+            said = max(said, counted if isinstance(counted, int) else 0)  # The last page needn't repeat it.
+            whole = whole and len(raw) >= said
             if not following or len(raw) >= MAX_ROWS or late():
                 break
             params = {**params, **following}
@@ -288,8 +295,8 @@ def _read(source: Source, invoke: Callable[[str, dict[str, Any]], Any], now: dat
     return made
 
 
-def _workflows(client: Any, org_id: str, now: datetime) -> Reading:
-    made = Reading("gravitre", "Gravitre workflows", "operations", "runs", None, read_at=now.isoformat())
+def _workflows(client: Any, org_id: str, now: datetime, read_at: str) -> Reading:
+    made = Reading("gravitre", "Gravitre workflows", "operations", "runs", None, read_at=read_at)
     try:
         got = (client.table("workflow_runs").select("id,status,created_at,workflow_id").eq("org_id", org_id).eq("environment", "production").eq("run_type", "execute")
                .gte("created_at", _since(now)).order("created_at", desc=True).limit(MAX_ROWS).execute().data or [])
@@ -321,23 +328,36 @@ def _came_from(message: dict[str, Any]) -> str:
     return str(message.get("source_connector_id") or f"app:{message.get('source_system')}")
 
 
-def _customers(client: Any, org_id: str, now: datetime, connected: set[str]) -> Reading | None:
-    made = Reading("messages", "Customer messages", "customers", "moods", None, read_at=now.isoformat())
+def _only_account(client: Any, org_id: str, now: datetime, connections: list[dict[str, Any]]) -> set[str]:
+    """Apps with one account, in use, and no other since the messages began. Only theirs can a message be when it doesn't say which account."""
+    gone = client.table("connectors").select("type,deleted_at").eq("org_id", org_id).gte("deleted_at", _since(now)).limit(MAX_ROWS).execute().data or []
+    every = [str(c["vendor"]) for c in connections] + [str(c.get("type")) for c in gone if c.get("deleted_at")]
+    return {f"app:{c['vendor']}" for c in connections if in_use(c) and every.count(str(c["vendor"])) == 1}
+
+
+def _customers(client: Any, org_id: str, now: datetime, connections: list[dict[str, Any]], read_at: str) -> Reading | None:
+    made = Reading("messages", "Customer messages", "customers", "moods", None, read_at=read_at, newest_first=True)
     try:
+        only = _only_account(client, org_id, now, connections)
         rows = (client.table("entity_observations").select("dimension,score,correction,status,observed_at,source_system,source_record_id,source_connector_id,evidence_quote")
                 .eq("org_id", org_id).neq("status", "retracted").gte("observed_at", _since(now)).order("observed_at", desc=True).limit(MAX_ROWS).execute().data or [])
     except Exception as exc:  # noqa: BLE001
         logger.warning("business assessment messages failed error=%s", type(exc).__name__)
         made.reason = "They couldn't be read."
         return made
-    made.complete = len(rows) < MAX_ROWS
-    made.rows = rows = [r for r in rows if _came_from(r) in connected]  # Not from an app removed, paused or moved to Staging since.
-    made.connector = sorted({_came_from(r) for r in rows})
-    return made if rows else None  # No messages were ever kept: there's nothing to report on.
+    using, cut = apps_in_use(connections), len(rows) >= MAX_ROWS
+    kept = [r for r in rows if _came_from(r) in using]  # Not from an app removed, paused or moved to Staging since.
+    made.rows = [r for r in kept if r.get("source_connector_id") or _came_from(r) in only]
+    unsure = len(kept) - len(made.rows)
+    made.complete = not cut and not unsure
+    made.reason = " ".join(t for t in (f"Only the newest {MAX_ROWS:,} were read." if cut else "",
+                                       f"{unsure:,} don't say which of the app's accounts they came from, so they aren't counted." if unsure else "") if t) or None
+    made.connector = sorted({_came_from(r) for r in made.rows})
+    return made if kept else None  # No messages were ever kept: there's nothing to report on.
 
 
 def read_business(client: Any, org_id: str, connected: list[dict[str, Any]], settings: Any, *, now: datetime | None = None,
-                  on_read: Callable[[str, int, int], None] | None = None, started: float | None = None) -> tuple[list[Reading], list[str]]:
+                  on_read: Callable[[int, list[dict[str, str]]], None] | None = None, started: float | None = None) -> tuple[list[Reading], list[str]]:
     """Every connected app this can read, and the names of the connected ones it can't.
 
     ``connected`` is what the workspace has now, so a revoked or removed app is never read.
@@ -345,21 +365,26 @@ def read_business(client: Any, org_id: str, connected: list[dict[str, Any]], set
     from app.services.sealed_read_execution import invoke_compiled_read
     from app.services.tool_types import ToolContext
 
-    now = now or datetime.now(timezone.utc)
-    using = apps_in_use(connected)
+    now, began = now or datetime.now(timezone.utc), monotonic()
+
+    def at() -> str:
+        return (now + timedelta(seconds=max(0, monotonic() - began))).isoformat(timespec="seconds")
+
+    connections = connected
     connected = [c for c in connected if in_use(c)]
     by_vendor: dict[str, list[dict[str, Any]]] = {}
     for c in sorted((c for c in connected if c["vendor"] in SUPPORTED), key=lambda c: not c.get("executable")):
         by_vendor.setdefault(c["vendor"], []).append(c)
     planned = [(s, n, app) for s in SOURCES for n, app in enumerate(by_vendor.get(s.vendor, []))]
     total, started, done, readings = min(MAX_APPS, sum(bool(app.get("executable")) for _, _, app in planned)), monotonic() if started is None else started, 0, []
+    asked = [{"app": s.vendor, "label": f"{s.label} ({a.get('label') or n + 1})" if n else s.label} for s, n, a in planned if a.get("executable")][:total]
     for source, n, app in planned:
         if not app.get("executable") or done >= MAX_APPS:
             got = Reading(source.vendor, source.label, source.area, source.kind, None,
-                          reason=f"Only {MAX_APPS} apps are read at a time." if app.get("executable") else "It needs to be signed in again.")
+                          reason=f"Only {MAX_APPS} apps are read at a time." if app.get("executable") else SIGN_IN)
         else:
             if on_read:
-                on_read(source.label, done, total)
+                on_read(done, asked)
             done += 1
             ctx = ToolContext(settings=settings, client=client, org_id=org_id, actor_id=ACTOR, environment_name="production", connector_id=str(app["id"]))
 
@@ -369,12 +394,12 @@ def read_business(client: Any, org_id: str, connected: list[dict[str, Any]], set
                 return invoke_compiled_read(ctx, action, {**params, "connector_id": ctx.connector_id}, task_state={"_connector_row": this} if this else None)
 
             got = _read(source, invoke, now, lambda: monotonic() - started > MAX_SECONDS)
-        got.connector = str(app["id"])
+        got.connector, got.read_at = str(app["id"]), at() if app.get("executable") and got.rows is not None else None
         if n:  # Two accounts of one app stay apart.
             got.app, got.label = f"{got.app}-{n + 1}", f"{got.label} ({app.get('label') or n + 1})"
         readings.append(got)
-    readings.append(_workflows(client, org_id, now))
-    customers = _customers(client, org_id, now, using)
+    readings.append(_workflows(client, org_id, now, at()))
+    customers = _customers(client, org_id, now, connections, at())
     if customers:
         readings.append(customers)
     return readings, sorted({str(c.get("label") or c["vendor"]) for c in connected if c["vendor"] not in SUPPORTED})

@@ -73,15 +73,16 @@ class _Work:
     def finding(self, r: Reading, key: str, kind: str, title: str, detail: str, why: str, *, metrics: list[dict[str, Any]],
                 records: list[dict[str, Any]] | None = None, urgency: int = 1, size: float | None = None,
                 basis: str = "observed", goal: dict[str, Any] | None = None, areas: list[str] | None = None,
-                sources: list[str] | None = None, part: bool = False) -> None:
+                sources: list[str] | None = None, part: bool = False, short: str | None = None, chart: dict[str, Any] | None = None,
+                noun: str = "record", order: str | None = None, names: bool = False) -> None:
         records = records or []
         self.findings.append({
             "id": f"{r.app}:{key}", "area": r.area, "areas": areas or [r.area], "kind": kind, "title": title, "detail": detail,
-            "why": why, "basis": basis, "urgency": urgency, "size": size, "goal": goal,
+            "why": why, "basis": basis, "urgency": urgency, "size": size, "goal": goal, "short": short or title, "chart": chart, "names": names,
             "metrics": [m["id"] for m in metrics],
-            "records": [{k: row.get(k) for k in ("id", "name", "value", "date", "href") if row.get(k) is not None and (k != "href" or _safe_link(row[k]))}
+            "records": [{k: row.get(k) for k in ("id", "name", "value", "date", "when", "href") if row.get(k) is not None and (k != "href" or _safe_link(row[k]))}
                         for row in records[:MAX_RECORDS_SHOWN]],
-            "record_count": len(records), "sources": sources or [r.label],
+            "record_count": len(records), "records_label": count(len(records), noun), "records_order": order, "sources": sources or [r.label],
             "confidence": "measured" if r.complete and not part else "partial",
         })
 
@@ -115,7 +116,9 @@ def number(value: Any) -> float | None:
 
 
 def money(value: float, currency: str | None) -> str:
-    return f"{value:,.0f} {currency or ''}".strip()
+    """A few currencies by their sign, the rest by their name after the number. An app that named none gets a plain number."""
+    sign = {"USD": "$", "EUR": "€", "GBP": "£"}.get(currency or "")
+    return f"{'-' if value < 0 else ''}{sign}{abs(value):,.0f}" if sign else f"{value:,.0f} {currency or ''}".strip()
 
 
 def count(n: int, one: str, many: str | None = None) -> str:
@@ -154,10 +157,29 @@ def _total(rows: list[dict[str, Any]]) -> float:
     return round(sum(r["amount"] for r in rows), 2)
 
 
+_WHEN = {"due": "Due", "created": "From", "closed": "Closed"}
+
+
+def _day(when: datetime, now: datetime) -> str:
+    """December 8, with its year only when that could be mistaken."""
+    return f"{when:%B} {when.day}" + ("" if abs((now - when).days) < 180 else f", {when.year}")
+
+
 def _shown(rows: list[dict[str, Any]], *, value: str | None = None, date: str = "due") -> list[dict[str, Any]]:
     return [{"id": r.get("id"), "name": r.get("name"), "href": r.get("href"),
              "value": money(r["amount"], r.get("currency")) if value == "amount" and r.get("amount") is not None else None,
-             "date": r[date].date().isoformat() if r.get(date) else None} for r in rows]
+             "date": r[date].date().isoformat() if r.get(date) else None, "when": _WHEN[date] if r.get(date) else None} for r in rows]
+
+
+def _share(part: float, whole: float, of: str, labels: tuple[str, str], *, unit: str = "count", currency: str | None = None) -> dict[str, Any] | None:
+    """Part of a whole, both already in the briefing's figures, for the page to draw."""
+    return {"kind": "share", "part": part, "whole": whole, "of": of, "part_label": labels[0], "rest_label": labels[1], "unit": unit, "currency": currency} if 0 < part <= whole else None
+
+
+def _compare(rows: list[tuple[str, float]], *, unit: str = "count", currency: str | None = None, over_time: bool = False) -> dict[str, Any] | None:
+    if any(v < 0 for _, v in rows) or not any(v for _, v in rows):
+        return None
+    return {"kind": "compare", "rows": [{"label": label, "value": v} for label, v in rows], "unit": unit, "currency": currency, "change": over_time}
 
 
 def _unadded(n: int, what: str) -> str:
@@ -170,7 +192,7 @@ def _deals(w: _Work, r: Reading) -> None:
     currency, priced, elsewhere = _main_currency(open_rows)
     unpriced = sum(d.get("amount") is None for d in open_rows)
     left_out = "; ".join(t for t in (f"{unpriced} without an amount" if unpriced else "", f"{elsewhere} in other currencies" if elsewhere else "") if t)
-    w.metric(r, "open_pipeline", "Open deals", _total(priced) if priced else (None if open_rows else 0.0), "money",
+    pipeline = w.metric(r, "open_pipeline", "Open deals", _total(priced) if priced else (None if open_rows else 0.0), "money",
              "The amounts of deals still open, as recorded in the app." + (f" Left out: {left_out}." if left_out else ""),
              currency=currency, period="Now")
     late = sorted((d for d in open_rows if _past(d.get("due"), w.now)), key=lambda d: -(d.get("amount") or 0))
@@ -179,13 +201,15 @@ def _deals(w: _Work, r: Reading) -> None:
         value = _total(counted)
         m = w.metric(r, "late_deals", "Deals past their close date", value, "money", "Open deals whose close date has gone by.",
                      currency=currency, period="Now")
-        w.finding(r, "late_deals", "risk", f"{count(len(late), 'open deal')} {'is' if len(late) == 1 else 'are'} past the close date",
+        w.finding(r, "late_deals", "risk", f"{count(len(late), 'open deal')} {'is past its' if len(late) == 1 else 'are past their'} close date",
                   (f"{money(value, currency)} of {money(_total(priced), currency)} in open deals." if counted else "None has an amount.")
                   + (f" {len(late) - len(counted)} without an amount or in another currency {'is' if len(late) - len(counted) == 1 else 'are'} counted but not added up." if counted and len(late) > len(counted) else ""),
                   "A forecast that counts them is too high until each one is updated or closed.",
-                  metrics=[m], records=_shown(late, value="amount"), urgency=2, size=value / (_total(priced) or 1),
+                  metrics=[m, pipeline], records=_shown(late, value="amount"), urgency=2, size=value / (_total(priced) or 1), short="late deals", noun="deal", order="Largest first",
+                  chart=_share(value, _total(priced), "in open deals", ("Past the close date", "The other open deals"), unit="money", currency=currency) if counted
+                  else _share(len(late), len(open_rows), "open deals", ("Past the close date", "The other open deals")),
                   goal={"text": f"Update or close the {count(len(late), 'open deal')} past the close date in {r.label}",
-                        "baseline": len(late), "target": 0, "unit": "deals", "days": WINDOW_DAYS, "needs": [r.label]})
+                        "metric": "Open deals past their close date", "baseline": len(late), "target": 0, "unit": "deals", "days": WINDOW_DAYS, "needs": [r.label]})
     won, won_before = ([d for d in p if d["state"] == "won"] for p in _periods(rows, "closed", w.now))
     lost, lost_before = ([d for d in p if d["state"] == "lost"] for p in _periods(rows, "closed", w.now))
     closed = [*won, *won_before]
@@ -194,9 +218,9 @@ def _deals(w: _Work, r: Reading) -> None:
     if closed and currency is not None and _covers(r, "closed", w.now):
         now_ids = {id(d) for d in won}
         this, before = (_total([d for d in priced_won if (id(d) in now_ids) is keep]) for keep in (True, False))
-        m = w.metric(r, "won", "Won", this, "money", "The amounts of deals marked won." + _unadded(unadded, "deal"), before=None if unadded else before, good="up", currency=currency, sample=len(closed))
-        _moved(w, r, m, f"won less than the {WINDOW_DAYS} days before", f"won more than the {WINDOW_DAYS} days before",
-               "Fewer wins now usually show in revenue later.", records=_shown(sorted((d for d in priced_won if id(d) in now_ids), key=lambda d: -d["amount"]), value="amount", date="closed"))
+        m = w.metric(r, "won", "Won", this, "money", "The amounts of deals marked won." + _unadded(unadded, "deal"), before=None if unadded else before, good="up", currency=currency, sample=max(len(won), len(won_before)))
+        _moved(w, r, m, f"You won {{by}}less than the {WINDOW_DAYS} days before", f"You won {{by}}more than the {WINDOW_DAYS} days before",
+               "Fewer wins now usually show in revenue later.", whole_title=True, short="fewer deals won", noun="deal", order="Largest first", goal=_back(r, "the amount won", this, before, currency), records=[_shown(sorted((d for d in priced_won if (id(d) in now_ids) is keep), key=lambda d: -d["amount"]), value="amount", date="closed") for keep in (True, False)])
     decided, decided_before = len(won) + len(lost), len(won_before) + len(lost_before)
     if decided >= MIN_FOR_A_TREND and _covers(r, "closed", w.now):
         rate = round(len(won) / decided, 3)
@@ -209,7 +233,7 @@ def _invoices(w: _Work, r: Reading) -> None:
     unpaid_all = [i for i in rows if i["state"] == "open" and (i.get("amount") or 0) > 0]
     currency, unpaid, elsewhere = _main_currency(unpaid_all)
     total = _total(unpaid) if unpaid else 0.0
-    w.metric(r, "unpaid", "Unpaid invoices", total, "money", "What customers still owe on sent invoices."
+    owed = w.metric(r, "unpaid", "Unpaid invoices", total, "money", "What customers still owe on sent invoices."
              + (f" Left out: {elsewhere} in other currencies." if elsewhere else ""), currency=currency, period="Now")
     currency, late, others = _main_currency([i for i in unpaid_all if _past(i.get("due"), w.now)])  # May differ from most unpaid ones.
     overdue, unpaid = sorted(late, key=lambda i: -i["amount"]), [i for i in unpaid_all if i.get("currency") == currency]
@@ -219,19 +243,22 @@ def _invoices(w: _Work, r: Reading) -> None:
         m = w.metric(r, "overdue", "Overdue invoices", value, "money", "Unpaid invoices whose due date has gone by.", currency=currency, period="Now")
         oldest = min(i["due"] for i in overdue)
         w.finding(r, "overdue", "risk", f"{money(value, currency)} is overdue",
-                  f"{count(len(overdue), 'invoice')} of {len(unpaid)} unpaid. The oldest was due {oldest.date().isoformat()}."
+                  f"{count(len(overdue), 'invoice')} of {len(unpaid)} unpaid. The oldest was due {_day(oldest, w.now)}."
                   + (f" {others} more in other currencies {'is' if others == 1 else 'are'} overdue too." if others else ""),
-                  "This is money already earned. Collecting it needs no new sale.", metrics=[m], records=_shown(overdue, value="amount"),
+                  "This is money already earned. Collecting it needs no new sale.", metrics=[m, *([owed] if owed["currency"] == currency else [])], records=_shown(overdue, value="amount"), short="overdue invoices", noun="invoice", order="Largest first",
+                  chart=_share(value, total, "still unpaid", ("Overdue", "Unpaid, not overdue"), unit="money", currency=currency),
                   urgency=3 if (w.now - oldest).days > 60 else 2, size=value / (total or 1),
-                  goal={"text": f"Collect the {money(value, currency)} overdue in {r.label}", "baseline": value, "target": 0,
+                  goal={"text": f"Collect the {money(value, currency)} overdue in {r.label}", "metric": "Overdue invoices", "baseline": value, "target": 0,
                         "unit": currency, "days": WINDOW_DAYS, "needs": [r.label]})
     this, before = _periods(rows, "created", w.now)
     currency, billed, unadded = _main_currency([*this, *before])
     if billed and _covers(r, "created", w.now):
         now_ids = {id(i) for i in this}
+        mine = sum(id(i) in now_ids for i in billed)
         sums = [round(sum(i["total"] for i in billed if (id(i) in now_ids) is keep), 2) for keep in (True, False)]
-        m = w.metric(r, "billed", "Invoiced", sums[0], "money", "The total of invoices sent." + _unadded(unadded, "invoice"), before=None if unadded else sums[1], good="up", currency=currency, sample=len(billed))
-        _moved(w, r, m, f"billed less than the {WINDOW_DAYS} days before", f"billed more than the {WINDOW_DAYS} days before", "Billing leads the cash that comes in.")
+        m = w.metric(r, "billed", "Invoiced", sums[0], "money", "The total of invoices sent." + _unadded(unadded, "invoice"), before=None if unadded else sums[1], good="up", currency=currency, sample=max(mine, len(billed) - mine))
+        _moved(w, r, m, f"billed less than the {WINDOW_DAYS} days before", f"billed more than the {WINDOW_DAYS} days before", "Billing leads the cash that comes in.", short="lower billing", noun="invoice", order="Largest first", goal=_back(r, "the amount invoiced", *sums, currency),
+               records=[_shown(sorted(({**i, "amount": i["total"]} for i in billed if (id(i) in now_ids) is keep), key=lambda i: -i["amount"]), value="amount", date="created") for keep in (True, False)])
 
 
 def _tickets(w: _Work, r: Reading) -> None:
@@ -239,31 +266,34 @@ def _tickets(w: _Work, r: Reading) -> None:
     who = "customers" if r.area == "customers" else "staff"
     this, before = _periods(rows, "created", w.now)
     new = w.metric(r, "new_tickets", "New tickets", len(this), "count", "Tickets created.", before=len(before), good="down",
-                   sample=len(this) + len(before)) if _covers(r, "created", w.now) else None
+                   sample=max(len(this), len(before))) if _covers(r, "created", w.now) else None
     _moved(w, r, new, f"More {who} are asking for help", f"Fewer {who} are asking for help",
-           "A rise this size takes time from everything else the team does.", whole_title=True,
-           records=_shown(sorted(this, key=lambda t: t["created"], reverse=True), date="created"),
-           goal={"text": f"Bring new tickets in {r.label} back to {len(before)} in {WINDOW_DAYS} days", "baseline": len(this),
-                 "target": len(before), "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
+           "A rise this size takes time from everything else the team does.", whole_title=True, short="rising tickets", noun="ticket", order="Newest first",
+           records=[_shown(sorted(x, key=lambda t: t["created"], reverse=True), date="created") for x in (this, before)],
+           goal=_back(r, "new tickets", len(this), len(before), "tickets"))
     waiting = sorted((t for t in rows if t["state"] == "open" and t.get("created") and (w.now - t["created"]).days > 7), key=lambda t: t["created"])
     opened = [t for t in rows if t["state"] == "open"]
     part = not r.old_open_known
     only = f" Only those changed in the last {2 * WINDOW_DAYS} days count." if part else ""
-    w.metric(r, "open_tickets", "Open tickets", len(opened), "count", f"Tickets not solved yet.{only}", period="Now", part=part)
+    still = w.metric(r, "open_tickets", "Open tickets", len(opened), "count", f"Tickets not solved yet.{only}", period="Now", part=part)
     if len(waiting) >= 3:
         m = w.metric(r, "waiting_tickets", "Open for over a week", len(waiting), "count", f"Open tickets created more than 7 days ago.{only}", period="Now", part=part)
         w.finding(r, "waiting_tickets", "risk", f"{count(len(waiting), 'ticket')} open for over a week",
-                  f"That's {len(waiting)} of {len(opened)} open. The oldest is from {waiting[0]['created'].date().isoformat()}.{only}",
-                  "Long waits are where people give up or complain.", metrics=[m], records=_shown(waiting, date="created"), urgency=2, part=part,
+                  f"That's {len(waiting)} of {len(opened)} open. The oldest is from {_day(waiting[0]['created'], w.now)}.{only}",
+                  "Long waits are where people give up or complain.", metrics=[m, still], records=_shown(waiting, date="created"), urgency=2, part=part,
+                  short="tickets left waiting", noun="ticket", order="Oldest first", chart=_share(len(waiting), len(opened), "open tickets", ("Over a week", "Newer")),
                   size=len(waiting) / len(opened),
-                  goal={"text": f"Answer or solve the {count(len(waiting), 'ticket')} open for over a week in {r.label}", "baseline": len(waiting),
+                  goal={"text": f"Answer or solve the {count(len(waiting), 'ticket')} open for over a week in {r.label}", "metric": "Tickets open for over a week", "baseline": len(waiting),
                         "target": 0, "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
     subjects = Counter(_topic(t.get("name")) for t in this)
     topic, times = next(((t, n) for t, n in subjects.most_common() if t), ("", 0))
     if times >= 3 and times / len(this) >= 0.25:
         same = [t for t in this if _topic(t.get("name")) == topic]
         w.finding(r, "same_subject", "opportunity", f"{times} new tickets are about the same thing", f"Their subjects read like “{same[0]['name']}”.",
-                  "Fixing the cause once saves answering it each time.", metrics=[m for m in (new,) if m], records=_shown(same, date="created"), size=times / len(this))
+                  "Fixing the cause once saves answering it each time.", metrics=[m for m in (new,) if m], records=_shown(same, date="created"), size=times / len(this),
+                  short="repeat tickets", noun="ticket", chart=_share(times, len(this), "new tickets", ("About this", "About other things")),
+                  goal={"text": f"Find what is behind the {times} tickets about the same thing in {r.label}", "metric": f"Tickets like “{same[0]['name']}” in {WINDOW_DAYS} days", "baseline": times, "target": 0,
+                        "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
 
 
 def _topic(text: Any) -> str:
@@ -275,9 +305,9 @@ def _incidents(w: _Work, r: Reading) -> None:
         return
     rows = r.rows or []
     this, before = _periods(rows, "created", w.now)
-    m = w.metric(r, "incidents", "Incidents", len(this), "count", "Incidents opened.", before=len(before), good="down", sample=len(this) + len(before))
-    _moved(w, r, m, "More incidents than before", "Fewer incidents than before", "Each one interrupts planned work.", whole_title=True,
-           records=_shown(sorted(this, key=lambda i: i["created"], reverse=True), date="created"))
+    m = w.metric(r, "incidents", "Incidents", len(this), "count", "Incidents opened.", before=len(before), good="down", sample=max(len(this), len(before)))
+    _moved(w, r, m, "More incidents than before", "Fewer incidents than before", "Each one interrupts planned work.", whole_title=True, short="rising incidents", noun="incident", order="Newest first", goal=_back(r, "incidents", len(this), len(before), "incidents"),
+           records=[_shown(sorted(x, key=lambda i: i["created"], reverse=True), date="created") for x in (this, before)])
     solved = [(i["closed"] - i["created"]).total_seconds() / 3600 for i in this if i.get("closed") and i["closed"] >= i["created"]]
     if len(solved) >= 3:
         w.metric(r, "time_to_resolve", "Usual time to resolve", round(median(solved), 1), "hours", f"The middle value of {len(solved)} resolved incidents.")
@@ -286,8 +316,9 @@ def _incidents(w: _Work, r: Reading) -> None:
     if times >= 3:
         same = [i for i in this if i.get("where") == where]
         w.finding(r, "repeat_incidents", "risk", f"{where} had {times} incidents", f"That's {times} of {len(this)} in the last {WINDOW_DAYS} days.",
-                  "Repeats in one place point to a cause that hasn't been fixed.", metrics=[m], records=_shown(same, date="created"), urgency=2, size=times / len(this),
-                  goal={"text": f"Find and fix why {where} keeps having incidents", "baseline": times, "target": 0, "unit": "incidents", "days": WINDOW_DAYS, "needs": [r.label]})
+                  "Repeats in one place are worth one look at the cause. These records don't say what it is.", metrics=[m], records=_shown(same, date="created"), urgency=2, size=times / len(this),
+                  short=f"incidents in {where}", noun="incident", chart=_share(times, len(this), "incidents", (str(where), "Everywhere else")),
+                  goal={"text": f"Find and fix why {where} keeps having incidents", "metric": f"{where} incidents in {WINDOW_DAYS} days", "baseline": times, "target": 0, "unit": "incidents", "days": WINDOW_DAYS, "needs": [r.label]})
 
 
 def _issues(w: _Work, r: Reading) -> None:
@@ -296,14 +327,17 @@ def _issues(w: _Work, r: Reading) -> None:
     rows = r.rows or []
     this, before = _periods(rows, "created", w.now)
     done, done_before = _periods(rows, "closed", w.now)
-    made = w.metric(r, "issues_opened", "Issues opened", len(this), "count", "Issues created.", before=len(before), sample=len(this) + len(before))
+    made = w.metric(r, "issues_opened", "Issues opened", len(this), "count", "Issues created.", before=len(before), sample=max(len(this), len(before)))
     if not r.complete:  # The list is by when they were created, so some finished ones are in the part that wasn't read.
         return
     closed = w.metric(r, "issues_closed", "Issues finished", len(done), "count", "Issues finished, whenever they were created.", before=len(done_before), good="up",
-                      sample=len(done) + len(done_before))
+                      sample=max(len(done), len(done_before)))
     if len(this) >= MIN_FOR_A_TREND and len(this) >= 1.5 * max(len(done), 1):
         w.finding(r, "backlog_grows", "risk", "More work is opened than finished", f"{len(this)} opened and {len(done)} finished in the last {WINDOW_DAYS} days.",
-                  "If it goes on, the wait for each request gets longer.", metrics=[made, closed], size=(len(this) - len(done)) / len(this))
+                  "If it goes on, the wait for each request gets longer.", metrics=[made, closed], size=(len(this) - len(done)) / len(this),
+                  short="a growing backlog", noun="open issue", order="Oldest first", chart=_compare([("Opened", len(this)), ("Finished", len(done))]),
+                  records=_shown(sorted((i for i in this if not i.get("closed")), key=lambda i: i["created"]), date="created"),
+                  goal={"text": f"Finish as many issues in {r.label} as are opened", "metric": f"Issues finished in {WINDOW_DAYS} days", "baseline": len(done), "target": len(this), "unit": "issues", "days": WINDOW_DAYS, "needs": [r.label]})
 
 
 def _ads(w: _Work, r: Reading) -> None:
@@ -316,9 +350,9 @@ def _ads(w: _Work, r: Reading) -> None:
 
     currency = next((x["currency"] for x in this if x.get("currency")), None)
     spend = w.metric(r, "ad_spend", "Ad spend", total(this, "amount"), "money", "What the campaigns cost.", before=total(before, "amount") or None, currency=currency)
-    clicks = w.metric(r, "clicks", "Clicks", total(this, "clicks"), "count", "Clicks on ads.", before=total(before, "clicks") or None, good="up", sample=int(total(this, "clicks")))
+    clicks = w.metric(r, "clicks", "Clicks", total(this, "clicks"), "count", "Clicks on ads.", before=total(before, "clicks") or None, good="up", sample=int(max(total(this, "clicks"), total(before, "clicks"))))
     wins = w.metric(r, "conversions", "Conversions", total(this, "conversions"), "count", "Conversions as the ad platform counts them.", before=total(before, "conversions") or None,
-                    good="up", sample=int(total(this, "conversions") + total(before, "conversions")))
+                    good="up", sample=int(max(total(this, "conversions"), total(before, "conversions"))))
     by_campaign = []
     for name in sorted({x["name"] for x in this if x.get("name")}):
         mine = [x for x in this if x.get("name") == name]
@@ -331,12 +365,19 @@ def _ads(w: _Work, r: Reading) -> None:
                   f"{money(wasted, currency)} of {money(spend['value'], currency)} in the last {WINDOW_DAYS} days.",
                   "Either the money isn't working or conversions aren't being counted there. Check which before cutting it.",
                   metrics=[spend, wins], records=_shown(by_campaign, value="amount"), urgency=2, size=wasted / spend["value"],
-                  goal={"text": f"Get a conversion from, or stop, the {count(len(by_campaign), 'campaign')} without one in {r.label}", "baseline": wasted, "target": 0,
+                  short="ad spend without a conversion", noun="campaign", order="Largest first", chart=_share(wasted, spend["value"], "spent", ("Without a conversion", "The other campaigns"), unit="money", currency=currency),
+                  goal={"text": f"Get a conversion from, or stop, the {count(len(by_campaign), 'campaign')} without one in {r.label}", "metric": "Ad spend without a conversion", "baseline": wasted, "target": 0,
                         "unit": currency, "days": WINDOW_DAYS, "needs": [r.label]})
     if clicks["better"] and wins["better"] is False:
+        each = {x["name"]: x.get("id") for x in [*before, *this] if x.get("name")}
+        campaigns = [{"id": i, "name": name, **{k: total([x for x in rows if x.get("name") == name], "conversions") for k, rows in (("now", this), ("before", before))}} for name, i in each.items()]
+        fell = sorted((c for c in campaigns if c["now"] < c["before"]), key=lambda c: (c["now"] - c["before"], c["name"]))
         w.finding(r, "clicks_not_conversions", "conflict", "Clicks are up but conversions are down",
                   f"Clicks went from {clicks['before']:,.0f} to {clicks['value']:,.0f}, conversions from {wins['before']:,.0f} to {wins['value']:,.0f}.",
-                  "More interest isn't turning into results. These records don't show why.", metrics=[clicks, wins], urgency=2, size=abs(wins["change"]))
+                  "More interest isn't turning into results. These records don't show why.", metrics=[clicks, wins], urgency=2, size=abs(wins["change"]),
+                  short="clicks that don't convert", noun="campaign", order="Largest drop first",
+                  chart=_compare([(f"Conversions, last {WINDOW_DAYS} days", wins["value"]), (f"Conversions, {WINDOW_DAYS} days before", wins["before"])]),
+                  records=_shown([{**c, "name": f"{c['name']}: {c['before']:,.0f} to {c['now']:,.0f} conversions"} for c in fell]))
 
 
 def _runs(w: _Work, r: Reading) -> None:
@@ -358,7 +399,8 @@ def _runs(w: _Work, r: Reading) -> None:
         name, times = Counter(x["name"] for x in rows).most_common(1)[0]
         w.finding(r, "failed_runs", "risk", f"{count(bad, 'workflow run')} failed", f"That's {bad} of {ended}. “{name}” failed {count(times, 'time')}.",
                   "Work people expect to be done automatically wasn't.", metrics=[m], records=_shown(rows, date="created"), urgency=2, size=bad / ended,
-                  goal={"text": f"Find out why “{name}” fails and fix it", "baseline": times, "target": 0, "unit": "failed runs", "days": WINDOW_DAYS, "needs": []})
+                  short="failed workflow runs", noun="run", order="Newest first", chart=_share(bad, ended, "finished runs", ("Failed", "Finished well")),
+                  goal={"text": f"Find out why “{name}” fails and fix it", "metric": f"{name} failed runs in {WINDOW_DAYS} days", "baseline": times, "target": 0, "unit": "failed runs", "days": WINDOW_DAYS, "needs": []})
 
 
 def _jobs(w: _Work, r: Reading) -> None:
@@ -368,13 +410,18 @@ def _jobs(w: _Work, r: Reading) -> None:
     old = sorted((j for j in opened if j.get("created") and (w.now - j["created"]).days > 90), key=lambda j: j["created"])
     if old:
         w.finding(r, "old_roles", "risk", f"{count(len(old), 'role')} open for over 90 days", f"That's {len(old)} of {len(opened)} open roles.",
-                  "The work waits, or someone else is covering it.", metrics=[m], records=_shown(old, date="created"), size=len(old) / len(opened))
+                  "The work waits, or someone else is covering it.", metrics=[m], records=_shown(old, date="created"), size=len(old) / len(opened),
+                  short="roles open too long", noun="role", order="Oldest first", chart=_share(len(old), len(opened), "open roles", ("Over 90 days", "Newer")),
+                  goal={"text": f"Fill or close the {count(len(old), 'role')} open for over 90 days in {r.label}", "metric": "Roles open for over 90 days", "baseline": len(old), "target": 0,
+                        "unit": "roles", "days": WINDOW_DAYS, "needs": [r.label]})
 
 
 def _moods(w: _Work, r: Reading) -> None:
     """What customers wrote, already read and scored when it came in. Never about staff."""
     from app.services.entity_observations import trend
 
+    if not r.complete:  # The half that wasn't read, or doesn't say whose it is, could turn the trend around.
+        return
     for name, label in (("sentiment", "How customers sound"), ("support_friction", "Trouble customers describe")):
         t = trend(r.rows or [], dimension=name, now=w.now, window_days=WINDOW_DAYS)
         if t["direction"] == "insufficient_evidence":
@@ -388,18 +435,30 @@ def _moods(w: _Work, r: Reading) -> None:
             w.finding(r, name, "risk", "Customers sound less happy" if name == "sentiment" else "Customers describe more trouble",
                       f"Across {count(t['observations'], 'message')} in the last {WINDOW_DAYS} days.",
                       "People often say so before they leave. It's a reason to ask, not proof they will.", metrics=[m], urgency=2, size=abs(t["delta"]),
+                      short="how customers sound", noun="message", order="Least happy first" if name == "sentiment" else None,
                       records=[{"id": o.get("source_record_id"), "name": o.get("evidence_quote"), "date": str(o.get("observed_at"))[:10]} for o in quotes])
 
 
-def _moved(w: _Work, r: Reading, m: dict[str, Any] | None, worse: str, better: str, why: str, *, records: list[dict[str, Any]] | None = None,
-           goal: dict[str, Any] | None = None, whole_title: bool = False) -> None:
+def _back(r: Reading, what: str, now: float, before: float, unit: str | None) -> dict[str, Any]:
+    """A Goal to return to what the days before reached. Both numbers are the records' own."""
+    there = money(before, unit) if unit is None or unit.isupper() or not unit else f"{before:,.0f}"
+    name = what.removeprefix("the ")
+    return {"text": f"Bring {what} in {r.label} back to {there}", "metric": f"{name[0].upper()}{name[1:]} in {WINDOW_DAYS} days", "baseline": now, "target": before,
+            "unit": unit, "days": WINDOW_DAYS, "needs": [r.label]}
+
+
+def _moved(w: _Work, r: Reading, m: dict[str, Any] | None, worse: str, better: str, why: str, *, records: list[list[dict[str, Any]]],
+           short: str, noun: str, order: str, goal: dict[str, Any] | None = None, whole_title: bool = False) -> None:
+    """``records`` are this period's and the one before. When this one has none, the earlier ones show what it's compared with."""
     if m is None or m["better"] is None:
         return
+    these = records[0] or [{**x, "name": f"In the days before: {x['name'] or 'no name'}"} for x in records[1]]
     shown = (lambda v: money(v, m["currency"])) if m["unit"] == "money" else (lambda v: f"{v:,.0f}")
-    title = better if m["better"] else worse
+    title = (better if m["better"] else worse).replace("{by}", f"{abs(m['change']):.0%} " if m["before"] else "")
     w.finding(r, m["key"], "strength" if m["better"] else "risk", title if whole_title else f"{r.label}: {title}",
               f"{shown(m['value'])} in the last {WINDOW_DAYS} days, {shown(m['before'])} in the {WINDOW_DAYS} before.",
-              "Worth knowing what made the difference." if m["better"] else why, metrics=[m], records=records,
+              "Worth knowing what made the difference." if m["better"] else why, metrics=[m], records=these, short=short, noun=noun, order=order,
+              chart=_compare([(f"Last {WINDOW_DAYS} days", m["value"]), (f"{WINDOW_DAYS} days before", m["before"])], unit=m["unit"], currency=m["currency"], over_time=True),
               urgency=1 if m["better"] else 2, size=min(abs(m["change"]), 1.0), goal=None if m["better"] else goal)
 
 
@@ -414,6 +473,13 @@ def _company(name: Any) -> str:
     while words and words[-1] in {"inc", "llc", "ltd", "limited", "corp", "corporation", "co", "gmbh", "plc", "sa"}:
         words.pop()
     return " ".join(words)
+
+
+def _side_by_side(a: Reading, ma: dict[str, Any], b: Reading, mb: dict[str, Any]) -> list[dict[str, Any]]:
+    """The largest open records of each app in turn, each named with its app."""
+    largest = [sorted((x for x in r.rows or [] if x["state"] == "open" and x.get("amount") is not None and x.get("currency") == m["currency"]), key=lambda x: -x["amount"]) for r, m in ((a, ma), (b, mb))]
+    named = [[{**x, "name": f"{r.label}: {x['name'] or 'no name'}"} for x in rows] for r, rows in zip((a, b), largest)]
+    return _shown([x for n in range(max(map(len, named))) for rows in named for x in rows[n:n + 1]], value="amount")
 
 
 def _across(w: _Work, readings: list[Reading]) -> None:
@@ -436,8 +502,11 @@ def _across(w: _Work, readings: list[Reading]) -> None:
                           f"{a.label} has {money(ma['value'], ma['currency'])}, {b.label} has {money(mb['value'], mb['currency'])}. They are shown apart, not added."
                           + (f" {' and '.join(unsaid)} didn't name a currency." if unsaid else ""),
                           "If both should hold the same records, one of them is out of date, and no total is safe to report until you know which.", metrics=[ma, mb], urgency=2,
+                          records=_side_by_side(a, ma, b, mb), short=f"the {what} two apps disagree on", noun=what[:-1], order="The largest of each",
+                          chart=_compare([(a.label, ma["value"]), (b.label, mb["value"])], unit="money", currency=ma["currency"] if not unsaid else ""),
                           size=abs(ma["value"] - mb["value"]) / max(ma["value"], mb["value"]), sources=[a.label, b.label])
     owed: dict[str, dict[str, Any]] = {}
+    late = {r.label: metric.get(f"{r.app}:overdue") for r in by_kind.get("invoices", [])}
     for r in by_kind.get("invoices", []):
         for i in r.rows or []:
             if i["state"] == "open" and _past(i.get("due"), w.now) and _company(i.get("customer")):
@@ -449,16 +518,16 @@ def _across(w: _Work, readings: list[Reading]) -> None:
             other = sorted({owed[_company(d["customer"])]["label"] for d in both})
             w.finding(r, "owes_and_buys", "risk", f"{count(len(names), 'customer')} with an open deal also {'has' if len(names) == 1 else 'have'} an overdue invoice",
                       f"{', '.join(names[:3])}{' and others' if len(names) > 3 else ''}. Matched by company name.",
-                      "Sales and finance may be talking to the same customer about different things.", urgency=2, size=0.5,
-                      metrics=[m for m in (metric.get(f"{r.app}:open_pipeline"),) if m], records=_shown(both, value="amount"),
-                      areas=["sales", "finance"], sources=[r.label, *other])
+                      "Sales and finance may be talking to the same customer about different things.", urgency=2, size=0.5, short="customers who owe and buy", noun="deal",
+                      metrics=[m for m in (metric.get(f"{r.app}:open_pipeline"), *(late[x] for x in other)) if m], records=_shown(both, value="amount"),
+                      areas=["sales", "finance"], sources=[r.label, *other], names=True)
     unhappy = next((f for f in w.findings if f["id"].endswith((":sentiment", ":support_friction")) and f["kind"] == "risk"), None)
     tickets = [m for m in w.metrics if m["key"] == "new_tickets" and m["area"] == "customers" and m["direction"] == "steady"]
     if unhappy and tickets:
         r = next(x for x in by_kind["tickets"] if x.label == tickets[0]["source"])
         w.finding(r, "quiet_unhappiness", "conflict", "Customers sound less happy, but ticket numbers haven't moved",
                   f"{unhappy['title']} while new tickets stayed about the same.", "A steady ticket count can hide this. Read some of the messages.",
-                  metrics=[tickets[0]], records=unhappy["records"], urgency=2, size=0.5, sources=[*unhappy["sources"], tickets[0]["source"]])
+                  metrics=[tickets[0], *(metric[x] for x in unhappy["metrics"])], records=unhappy["records"], urgency=2, size=0.5, short="how customers sound", noun="message", sources=[*unhappy["sources"], tickets[0]["source"]])
 
 
 _KIND_WEIGHT = {"risk": 2, "conflict": 2, "opportunity": 1, "strength": 0}
@@ -495,12 +564,21 @@ def _recommend(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+SIGN_IN = "It needs to be signed in again."
+_NOUNS = {"deals": "deal", "invoices": "invoice", "tickets": "ticket", "incidents": "incident", "issues": "issue", "runs": "workflow run", "jobs": "job", "moods": "message"}
+
+
+def _counted(r: Reading) -> str:
+    """Ads come as one row per campaign and day, so the campaigns are counted."""
+    return count(len({x.get("id") for x in r.rows or []}), "campaign") if r.kind == "ads" else count(len(r.rows or []), _NOUNS[r.kind])
+
+
 def _coverage(readings: list[Reading], not_supported: list[str]) -> dict[str, Any]:
     areas = []
     for area, label in AREAS.items():
         mine = [r for r in readings if r.area == area]
         apps = [{"app": r.app, "label": r.label, "state": "couldnt_check" if r.rows is None else "checked" if r.whole else "partly",
-                 "records": None if r.rows is None else len(r.rows), "reason": r.reason, "read_at": r.read_at, "connector": r.connector} for r in mine]
+                 "records": None if r.rows is None else len(r.rows), "counted": None if r.rows is None else _counted(r), "reason": r.reason, "sign_in": r.reason == SIGN_IN, "read_at": r.read_at, "connector": r.connector} for r in mine]
         states = {a["state"] for a in apps}
         state = "not_connected" if not apps else next(iter(states)) if len(states) == 1 else "partly"
         areas.append({"area": area, "label": label, "state": state, "apps": apps})
@@ -514,6 +592,7 @@ def _listed(names: list[str]) -> str:
 def _summary(findings: list[dict[str, Any]], coverage: dict[str, Any]) -> list[str]:
     checked = [a["label"] for a in coverage["areas"] if a["state"] in {"checked", "partly"}]
     failed = [x["label"] for a in coverage["areas"] for x in a["apps"] if x["state"] == "couldnt_check"]
+    part = [x["label"] for a in coverage["areas"] for x in a["apps"] if x["state"] == "partly"]
     missing = [a["label"] for a in coverage["areas"] if a["state"] == "not_connected"]
     if not checked:
         return ["Nothing could be checked just now." if failed else "No connected app has records this can read yet.",
@@ -526,6 +605,8 @@ def _summary(findings: list[dict[str, Any]], coverage: dict[str, Any]) -> list[s
         out.append(f"Going well: {good[0]}.")
     if failed:
         out.append(f"Couldn't read {_listed(failed)}, so this is incomplete.")
+    if part:
+        out.append(f"Only part of {_listed(part)} was read.")
     if missing:
         out.append(f"Nothing is connected for {_listed(missing)}.")
     return out
@@ -571,7 +652,7 @@ def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[
         states = {x["state"] for x in apps}
         areas.append({**a, "apps": apps, "state": "not_connected" if not apps else next(iter(states)) if len(states) == 1 else "partly"})
     coverage = {**briefing["coverage"], "areas": areas}
+    notices = [*([f"{_listed(removed)} {'has' if len(removed) == 1 else 'have'} been removed since, so {'its' if len(removed) == 1 else 'their'} records aren't shown."] if removed else []),
+               *(["Customer messages aren't shown, because an app they may have come from has been removed."] if mixed else [])]
     return {**briefing, "metrics": metrics, "findings": findings, "coverage": coverage, "recommendations": [x for x in briefing["recommendations"] if x["finding_id"] in shown],
-            "summary": [*_summary(findings, coverage),
-                        *([f"{_listed(removed)} {'has' if len(removed) == 1 else 'have'} been removed since, so {'its' if len(removed) == 1 else 'their'} records aren't shown."] if removed else []),
-                        *(["Customer messages aren't shown, because an app they may have come from has been removed."] if mixed else [])]}
+            "summary": [*_summary(findings, coverage), *notices], "removed": notices}

@@ -10,7 +10,7 @@ from app.connectors.salesforce import SalesforceAPIError
 
 from app.services import business_assessment_reads as reads
 from app.services import tool_service
-from app.services.business_assessment import Reading, assess, without_removed_apps
+from app.services.business_assessment import Reading, _day, assess, money, without_removed_apps
 from app.services.tool_types import NormalizedResult, ToolError
 
 NOW = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
@@ -35,8 +35,8 @@ def ticket(n, created, status="solved", subject=None):
     return {"id": n, "subject": subject or f"Question {chr(65 + n % 26)}{chr(65 + n % 7)}", "created_at": ago(created), "status": status}
 
 
-def ad(name, day, cost, clicks, conversions):
-    return {"campaign": {"id": name, "name": name}, "segments": {"date": ago(day)[:10]}, "metrics": {"costMicros": str(cost * 1_000_000), "clicks": str(clicks), "conversions": conversions}}
+def ad(name, day, cost, clicks, conversions, currency="USD"):
+    return {"customer": {"currencyCode": currency}, "campaign": {"id": name, "name": name}, "segments": {"date": ago(day)[:10]}, "metrics": {"costMicros": str(cost * 1_000_000), "clicks": str(clicks), "conversions": conversions}}
 
 
 def incident(n, created, service="Checkout", status="resolved"):
@@ -177,22 +177,34 @@ SALES = {"hubspot": hubspot(deal(1, 50_000, close=20), deal(2, 30_000, close=-20
                             *(deal(10 + n, 10_000, "won", 10) for n in range(2)), *(deal(20 + n, 10_000, "won", 45) for n in range(5)), *(deal(30 + n, 5_000, "lost", 12) for n in range(4)))}
 
 
+def run(n, status, org=ORG, env="production", kind="execute"):
+    return {"id": f"r{n}", "org_id": org, "environment": env, "run_type": kind, "status": status, "created_at": ago(3), "workflow_id": "w"}
+
+
+NIGHTLY = [{"id": "w", "org_id": ORG, "name": "Nightly sync"}]
+OPERATIONS = {"workflow_runs": [*(run(n, "failed") for n in range(4)), *(run(10 + n, "completed") for n in range(6))], "workflow_defs": NIGHTLY}
+
+
 @pytest.mark.parametrize(("apps", "first", "expected", "not_said"), [
     (FINANCE, "quickbooks:overdue", {"quickbooks:overdue"}, {"sales", "marketing", "engineering"}),
     (MARKETING, "google_ads:no_conversions", {"google_ads:no_conversions", "google_ads:clicks_not_conversions"}, {"finance", "sales"}),
     (SUPPORT, "zendesk:new_tickets", {"zendesk:new_tickets", "zendesk:waiting_tickets", "zendesk:same_subject"}, {"finance", "marketing"}),
     (ENGINEERING, "pagerduty:repeat_incidents", {"pagerduty:repeat_incidents", "jira:backlog_grows"}, {"finance", "customers"}),
     (SALES, "hubspot:late_deals", {"hubspot:late_deals", "hubspot:won"}, {"finance", "customers"}),
-], ids=["finance", "marketing", "operations", "engineering", "sales"])
+    ({}, "gravitre:failed_runs", {"gravitre:failed_runs"}, {"sales", "finance", "marketing", "customers", "engineering", "people"}),
+    ({**FINANCE, **MARKETING, **SUPPORT, **ENGINEERING, **SALES}, "quickbooks:overdue",
+     {"quickbooks:overdue", "google_ads:no_conversions", "google_ads:clicks_not_conversions", "zendesk:new_tickets", "zendesk:waiting_tickets", "zendesk:same_subject",
+      "pagerduty:repeat_incidents", "jira:backlog_grows", "hubspot:late_deals", "hubspot:won", "gravitre:failed_runs"}, {"people"}),
+], ids=["finance", "marketing", "customer service", "engineering", "sales", "operations", "mixed"])
 def test_each_company_gets_its_own_findings(monkeypatch, apps, first, expected, not_said):
-    brief, calls = company(monkeypatch, apps)
+    brief, calls = company(monkeypatch, apps, db=Db(**OPERATIONS) if "gravitre:failed_runs" in expected else None)
     assert set(found(brief)) == expected and brief["findings"][0]["id"] == first
     assert brief["summary"][0].startswith(found(brief)[first]["title"])
     assert {a for a in not_said if area(brief, a)["state"] != "not_connected"} == set()
-    assert {(c[0], c[1]) for c in calls} == {(ORG, "production")} and all(c[3].endswith((".list", ".search", ".query", ".performance")) for c in calls)
+    assert {(c[0], c[1]) for c in calls} <= {(ORG, "production")} and all(c[3].endswith((".list", ".search", ".query", ".performance")) for c in calls)
     for f in brief["findings"]:
         assert f["metrics"] and all(any(m["id"] == x for m in brief["metrics"]) for x in f["metrics"])
-        assert f["basis"] == "observed" and len(f["records"]) <= 5
+        assert f["basis"] == "observed" and 1 <= len(f["records"]) <= 5 and f["record_count"] >= len(f["records"])
 
 
 def test_the_figures_are_the_records_figures(monkeypatch):
@@ -207,18 +219,128 @@ def test_the_figures_are_the_records_figures(monkeypatch):
     assert all(m["source"] and m["period"] and m["meaning"] and m["as_of"] for m in brief["metrics"])
 
 
+def test_every_other_departments_figures_are_the_records_own(monkeypatch):
+    """Worked out by hand from the labelled records, not taken from the code."""
+    brief, _ = company(monkeypatch, {**MARKETING, **SUPPORT, **ENGINEERING})
+    spend = figure(brief, "google_ads:ad_spend")
+    assert (spend["value"], spend["before"], spend["currency"]) == (2_000, 2_000, "USD")  # 500 and 1,500; before, 600 and 1,400.
+    for key, now, before in (("google_ads:clicks", 1_300, 600), ("google_ads:conversions", 4, 20), ("zendesk:new_tickets", 24, 10), ("zendesk:waiting_tickets", 4, None),
+                             ("pagerduty:incidents", 5, 0), ("pagerduty:time_to_resolve", 2.4, None), ("jira:issues_opened", 12, 0), ("jira:issues_closed", 3, 0)):
+        assert (figure(brief, key)["value"], figure(brief, key)["before"]) == (now, before), key
+    assert found(brief)["google_ads:no_conversions"]["detail"] == "$1,500 of $2,000 in the last 30 days."
+    assert [r["name"] for r in found(brief)["google_ads:clicks_not_conversions"]["records"]] == ["Brand: 12 to 4 conversions", "Video: 8 to 0 conversions"]
+    assert found(brief)["zendesk:same_subject"]["title"].startswith("8 ")
+    brief, _ = company(monkeypatch, {"google_ads": [ad("A", 5, 90, 10, 0, "EUR")]})
+    assert "€90 of €90" in found(brief)["google_ads:no_conversions"]["detail"]
+
+
+def test_a_finding_links_every_figure_it_speaks_of(monkeypatch):
+    brief, _ = company(monkeypatch, {**FINANCE, **SALES, "salesforce": salesforce(sf(1, 20_000, Account={"Name": "Acme"}))})
+    assert found(brief)["salesforce:owes_and_buys"]["metrics"] == ["salesforce:open_pipeline", "quickbooks:overdue"]
+    apart = found(brief)["hubspot:open_pipeline_differs"]
+    assert [r["name"] for r in apart["records"]] == ["HubSpot: Deal 1", "Salesforce: Deal 1", "HubSpot: Deal 2"] and apart["record_count"] == 3
+
+
+@pytest.mark.parametrize("now", [0, 6])
+def test_a_change_shows_its_records_even_when_nothing_is_left_this_month(monkeypatch, now):
+    apps = {"quickbooks": quickbooks(*(invoice(n, 0, 0, sent=10, total=100) for n in range(now)), *(invoice(20 + n, 0, 0, sent=45, total=1000) for n in range(6))),
+            "hubspot": hubspot(*(deal(n, 10, "won", 5) for n in range(now)), *(deal(20 + n, 1000, "won", 45) for n in range(6))),
+            "pagerduty": {"more": False, "incidents": [incident(n, 40 + n, f"Service {n}") for n in range(6)]}}
+    brief, _ = company(monkeypatch, apps)
+    for key, one in (("quickbooks:billed", "Invoice "), ("hubspot:won", "Deal "), ("pagerduty:incidents", "Incident ")):
+        f = found(brief)[key]
+        assert f["record_count"] == 6 and f["records"][0]["name"].startswith(one if now and key != "pagerduty:incidents" else f"In the days before: {one}"), key
+
+
+def test_a_goal_about_one_workflow_counts_that_workflow(monkeypatch):
+    runs = [*({**run(n, "failed"), "workflow_id": f"w{min(n // 4, 2)}"} for n in range(10)), *(run(20 + n, "completed") for n in range(5))]
+    brief, _ = company(monkeypatch, {}, db=Db(workflow_runs=runs, workflow_defs=[{"id": f"w{n}", "org_id": ORG, "name": f"Flow {n}"} for n in range(3)]))
+    goal = brief["recommendations"][0]["goal"]
+    assert (found(brief)["gravitre:failed_runs"]["record_count"], goal["metric"], goal["baseline"]) == (10, "Flow 0 failed runs in 30 days", 4)
+
+
+def test_a_list_shorter_than_the_app_says_is_not_whole(monkeypatch):
+    def half(q):
+        rows = [deal(n, 10) for n in (range(100, 150) if q.get("after") else range(100))]
+        return {"results": rows, "total": 300, **({} if q.get("after") else {"paging": {"next": {"after": "100"}}})}
+
+    brief, calls = company(monkeypatch, {"hubspot": half})
+    assert len(calls) == 2 and area(brief, "sales")["apps"][0]["records"] == 150
+    assert brief["complete"] is False and figure(brief, "hubspot:open_pipeline")["confidence"] == "partial"
+
+
+def test_a_list_that_ends_exactly_on_a_page_is_whole(monkeypatch):
+    """HubSpot can offer a next page that turns out to hold nothing."""
+    def exactly(said):
+        return lambda q: {"results": [] if q.get("after") else [deal(n, 10) for n in range(100)], "total": said, **({} if q.get("after") else {"paging": {"next": {"after": "100"}}})}
+
+    def forgets(q):  # The last page needn't say the total again.
+        page = exactly(140)(q)
+        return {k: v for k, v in page.items() if k != "total"} if q.get("after") else page
+
+    for answers, state in ((exactly(100), "checked"), (exactly(140), "partly"), (forgets, "partly")):
+        brief, calls = company(monkeypatch, {"hubspot": answers})
+        app = area(brief, "sales")["apps"][0]
+        assert (len(calls), app["records"], app["state"]) == (2, 100, state)
+
+
+def test_what_is_drawn_is_what_the_figures_say(monkeypatch):
+    """A chart is part of a whole or a comparison; every number in it is a figure, a count or an amount the finding already gives."""
+    brief, _ = company(monkeypatch, {**FINANCE, **MARKETING, **SUPPORT, **ENGINEERING, **SALES})
+    drawn = [f for f in brief["findings"] if f["chart"]]
+    assert {f["chart"]["kind"] for f in drawn} == {"share", "compare"}
+    for f in drawn:
+        known = {v for m in f["metrics"] for v in (figure(brief, m)["value"], figure(brief, m)["before"])} | {f["record_count"]}
+        chart = f["chart"]
+        if chart["kind"] == "share":
+            assert 0 < chart["part"] <= chart["whole"] and (chart["part"] in known or money(chart["part"], chart["currency"]) in f["title"] + f["detail"]), f["id"]
+        else:
+            assert {row["value"] for row in chart["rows"]} <= known, f["id"]
+    late = found(brief)["hubspot:late_deals"]
+    assert late["records_label"] == f"{late['record_count']} deal{'s' * (late['record_count'] != 1)}" and late["records_order"] == "Largest first"
+    assert [r["value"] for r in late["records"]] == sorted((r["value"] for r in late["records"]), key=lambda v: -float(v.replace("$", "").replace(",", "")))
+    assert all(f["short"] and len(f["short"]) < 60 for f in brief["findings"])
+
+
+def test_an_app_says_what_was_read_and_whether_signing_in_would_help(monkeypatch):
+    brief, _ = company(monkeypatch, {"hubspot": hubspot(deal(1, 10)), "quickbooks": ToolError("signed out", code="AUTH_EXPIRED"), "zendesk": ToolError("busy", code="UPSTREAM")})
+    apps = {a["app"]: a for x in brief["coverage"]["areas"] for a in x["apps"]}
+    assert (apps["hubspot"]["counted"], apps["hubspot"]["sign_in"]) == ("1 deal", False)
+    assert (apps["quickbooks"]["counted"], apps["quickbooks"]["sign_in"]) == (None, True) and apps["zendesk"]["sign_in"] is False
+
+
+@pytest.mark.parametrize("amount,currency,said", [(1234.4, "USD", "$1,234"), (-5, "USD", "-$5"), (90, "EUR", "€90"), (90, "GBP", "£90"), (90, "CHF", "90 CHF"), (90, "", "90"), (90, None, "90")])
+def test_an_amount_keeps_the_currency_it_was_given(amount, currency, said):
+    assert money(amount, currency) == said
+
+
+def test_a_date_has_its_year_only_when_it_could_be_mistaken():
+    assert [_day(NOW - timedelta(days=d), NOW) for d in (24, 400)] == ["December 8", "November 27, 2025"]
+
+
+def test_a_goal_starts_from_the_records_and_aims_at_what_they_reached_before(monkeypatch):
+    brief, _ = company(monkeypatch, {**FINANCE, **MARKETING, **SUPPORT, **ENGINEERING, **SALES})
+    goals = {r["id"]: r["goal"] for r in brief["recommendations"]}
+    assert [k for k, g in goals.items() if g is None] == ["google_ads:clicks_not_conversions"]  # Why comes first there: its own text says the records don't show it.
+    assert {k: (goals[k]["baseline"], goals[k]["target"]) for k in ("hubspot:won", "zendesk:new_tickets", "jira:backlog_grows")} == {
+        "hubspot:won": (20_000, 50_000), "zendesk:new_tickets": (24, 10), "jira:backlog_grows": (3, 12)}
+    assert goals["hubspot:won"]["text"] == "Bring the amount won in HubSpot back to $50,000" and goals["hubspot:won"]["metric"] == "Amount won in 30 days"
+    assert goals["zendesk:new_tickets"]["text"] == "Bring new tickets in Zendesk back to 10"
+    assert all(g["metric"] and g["days"] == 30 for g in goals.values() if g)
+
+
 def test_what_cannot_be_added_up_is_still_counted(monkeypatch):
     abroad = {**invoice(8, 700, 30), "CurrencyRef": {"value": "EUR"}}
     brief, _ = company(monkeypatch, {"quickbooks": quickbooks(*(invoice(n, 100, -5) for n in range(3)), abroad), "hubspot": hubspot(deal(1, 50_000, close=20), deal(2, None, close=9))})
-    assert found(brief)["quickbooks:overdue"]["title"] == "700 EUR is overdue" and figure(brief, "quickbooks:unpaid")["value"] == 300
-    assert found(brief)["hubspot:late_deals"]["title"] == "2 open deals are past the close date"
+    assert found(brief)["quickbooks:overdue"]["title"] == "€700 is overdue" and figure(brief, "quickbooks:unpaid")["value"] == 300
+    assert found(brief)["hubspot:late_deals"]["title"] == "2 open deals are past their close date"
     assert "1 without an amount or in another currency is counted but not added up" in found(brief)["hubspot:late_deals"]["detail"]
 
 
 def test_recommendations_can_become_goals_and_doing_nothing_is_a_choice(monkeypatch):
     brief, _ = company(monkeypatch, FINANCE)
     first = brief["recommendations"][0]
-    assert first["goal"] == {"text": "Collect the 10,000 USD overdue in QuickBooks", "baseline": 10_000, "target": 0, "unit": "USD", "days": 30, "needs": ["QuickBooks"]}
+    assert first["goal"] == {"text": "Collect the $10,000 overdue in QuickBooks", "metric": "Overdue invoices", "baseline": 10_000, "target": 0, "unit": "USD", "days": 30, "needs": ["QuickBooks"]}
     assert first["why_this_place"] and first["why_it_matters"] and first["advisory_only"] and brief["no_action"]
 
 
@@ -306,8 +428,9 @@ def test_unhappier_customers_behind_a_steady_ticket_count(monkeypatch):
 
 
 def test_small_changes_and_small_numbers_are_not_trends(monkeypatch):
-    brief, _ = company(monkeypatch, {"zendesk": {"tickets": [ticket(1, 2), ticket(2, 3), ticket(3, 40)]}})
-    assert brief["findings"] == [] and figure(brief, "zendesk:new_tickets")["direction"] is None
+    for now, before, said in ((2, 1, False), (4, 2, False), (2, 4, False), (5, 2, True), (2, 5, True)):  # Five in one of the two periods is the least.
+        brief, _ = company(monkeypatch, {"zendesk": {"tickets": [*(ticket(n, n + 1) for n in range(now)), *(ticket(20 + n, 40 + n) for n in range(before))]}})
+        assert (figure(brief, "zendesk:new_tickets")["direction"] is not None) == said == bool(brief["findings"])
 
 
 def test_a_list_that_stopped_early_makes_no_trend(monkeypatch):
@@ -328,9 +451,6 @@ def test_more_than_one_page_is_read_once_each(monkeypatch):
 
 
 def test_repeated_workflow_failures_are_this_workspaces_own(monkeypatch):
-    def run(n, status, org=ORG, env="production", kind="execute"):
-        return {"id": f"r{n}", "org_id": org, "environment": env, "run_type": kind, "status": status, "created_at": ago(3), "workflow_id": "w"}
-
     runs = [*(run(n, "failed") for n in range(4)), *(run(10 + n, "completed") for n in range(6)), *(run(20 + n, "failed", org="other") for n in range(9)),
             *(run(40 + n, "failed", env="staging") for n in range(9)), *(run(60 + n, "failed", kind="dry_run") for n in range(9))]
     brief, _ = company(monkeypatch, {}, db=Db(workflow_runs=runs, workflow_defs=[{"id": "w", "org_id": ORG, "name": "Nightly sync"}]))
@@ -386,6 +506,11 @@ def test_google_ads_refusing_in_an_ordinary_answer_is_not_zero_spend(monkeypatch
         else:
             with pytest.raises(google_ads.GoogleAdsAPIError):
                 google_ads._search("t", "1234567890", "q", developer_token="d")
+    answer = {"results": [{}] * 5, "nextPageToken": "more"}
+    client.post = lambda *_a, **_k: SimpleNamespace(json=lambda: answer, status_code=200, text="x")
+    monkeypatch.setattr(Session, "__enter__", lambda _s: client)
+    with pytest.raises(google_ads.GoogleAdsAPIError, match="still had more"):  # Never a short list that looks whole.
+        google_ads._search("t", "1234567890", "q", developer_token="d", page_size=1000)
 
 
 def test_a_record_that_makes_no_sense_lowers_what_is_claimed_and_a_draft_does_not(monkeypatch):
@@ -422,10 +547,42 @@ def test_apps_beyond_the_limit_are_named_and_unsupported_ones_use_none_of_it(mon
 
 
 def test_a_long_analysis_stops_in_time_and_says_so(monkeypatch):
-    clock = iter([0, 1, *([reads.MAX_SECONDS + 1] * 50)])
-    monkeypatch.setattr(reads, "monotonic", lambda: next(clock))
-    brief, _ = company(monkeypatch, {**FINANCE, "zendesk": {"tickets": []}})
-    assert area(brief, "finance")["state"] == "checked" and area(brief, "customers")["apps"][0]["reason"] == "There wasn't time to read it."
+    clock = {"at": 0.0}
+    monkeypatch.setattr(reads, "monotonic", lambda: clock["at"])
+
+    def slow(_):
+        clock["at"] += reads.MAX_SECONDS / 2.5
+        return {**hubspot(*(deal(clock["at"] * 1000 + n, 10) for n in range(100)), more=True), "total": 900}
+
+    brief, calls = company(monkeypatch, {"hubspot": slow, **FINANCE})
+    assert [c[3] for c in calls] == ["hubspot.deals.search"] * 3  # Each page is asked for only while there is time.
+    sales = area(brief, "sales")["apps"][0]
+    assert (sales["records"], sales["state"], sales["read_at"]) == (300, "partly", (NOW + timedelta(seconds=reads.MAX_SECONDS * 1.2)).isoformat())
+    assert area(brief, "finance")["apps"][0]["reason"] == "There wasn't time to read it." and "Only part of HubSpot was read." in brief["summary"]
+
+
+@pytest.mark.parametrize("app", ["hubspot", "zendesk"])
+def test_no_more_than_ten_pages_and_a_thousand_records_are_asked_for(monkeypatch, app):
+    asked = []
+
+    def endless(q):
+        asked.append(q)
+        n = len(asked) * 1000
+        return {"tickets": [ticket(n + i, 1) for i in range(100)]} if app == "zendesk" else hubspot(*(deal(n + i, 5) for i in range(100)), more=True)
+
+    brief, calls = company(monkeypatch, {app: endless})
+    assert len(asked) == len(calls) == reads.MAX_PAGES == 10
+    assert next(x for a in brief["coverage"]["areas"] for x in a["apps"] if x["app"] == app)["records"] == reads.MAX_ROWS == 1000 and brief["complete"] is False
+
+
+def test_messages_cut_short_make_no_trend_and_say_so(monkeypatch):
+    said = [{"org_id": ORG, "dimension": "sentiment", "score": 0.6 if n > 600 else -0.7, "status": "active", "observed_at": ago(n / 50), "source_system": "zendesk",
+             "source_record_id": f"m{n}", "source_connector_id": "c-zendesk", "evidence_quote": f"Quote {n}"} for n in range(1400)]
+    for kept, told in ((said, False), (said[::2], True)):
+        brief, _ = company(monkeypatch, {"zendesk": {"tickets": []}}, db=Db(entity_observations=kept))
+        messages = area(brief, "customers")["apps"][1]
+        assert ("messages:sentiment" in found(brief), messages["reason"]) == (told, None if told else "Only the newest 1,000 were read.")
+        assert ("Only part of Customer messages was read." in brief["summary"]) == (not told)
 
 
 def test_finished_work_counts_whenever_it_was_opened(monkeypatch):
@@ -489,12 +646,23 @@ def test_messages_that_name_no_account_count_only_while_their_app_is_in_use(monk
         assert "Quote" not in str(later) and "messages aren't shown" in str(later)
 
 
-def test_losing_one_of_two_accounts_takes_messages_that_do_not_say_which(monkeypatch):
+@pytest.mark.parametrize("other", ["in use", "staging", "paused", "removed"])
+@pytest.mark.parametrize("named", [True, False])
+def test_with_two_accounts_a_message_counts_only_if_it_says_which(monkeypatch, other, named):
+    said = [{"org_id": ORG, "dimension": "sentiment", "score": 0.6 if n < 6 else -0.7, "status": "active", "observed_at": ago(28 - 2 * n), "source_system": "hubspot",
+             "source_record_id": f"m{n}", "source_connector_id": "east" if named else None, "evidence_quote": f"Quote {n}"} for n in range(12)]
+    two = [{"id": i, "vendor": "hubspot", "label": i, "executable": True} for i in ("east", "west")]
+    two[1] |= {"staging": {"environment": "staging"}, "paused": {"status": "paused"}}.get(other, {})
+    gone = [{"org_id": ORG, "type": "hubspot", "deleted_at": ago(3)}] if other == "removed" else []
+    brief, _ = company(monkeypatch, {"hubspot": hubspot(deal(1, 100))}, db=Db(entity_observations=said, connectors=gone), connected=two[:1] if gone else two)
+    assert ("Quote" in str(brief), "12 don't say which of the app's accounts they came from" in str(brief)) == (named, not named)
+
+
+def test_an_unnamed_message_leaves_with_its_app(monkeypatch):
     said = [{"org_id": ORG, "dimension": "sentiment", "score": 0.6 if n < 6 else -0.7, "status": "active", "observed_at": ago(28 - 2 * n), "source_system": "hubspot",
              "source_record_id": f"m{n}", "source_connector_id": None, "evidence_quote": f"Quote {n}"} for n in range(12)]
-    two = [{"id": i, "vendor": "hubspot", "label": i, "executable": True} for i in ("east", "west")]
-    brief, _ = company(monkeypatch, {"hubspot": hubspot(deal(1, 100))}, db=Db(entity_observations=said), connected=two)
-    assert "Quote" in str(brief) and "Quote" not in str(without_removed_apps(brief, reads.apps_in_use(two[:1])))
+    brief, _ = company(monkeypatch, {"hubspot": hubspot(deal(1, 100))}, db=Db(entity_observations=said))
+    assert "Quote" in str(brief) and "Quote" not in str(without_removed_apps(brief, {"another", "app:hubspot"}))  # Replaced by another account.
 
 
 @pytest.mark.parametrize(("link", "kept"), [("https://acme.pagerduty.com/incidents/1", True), ("javascript:alert(1)", False), ("http://acme.example", False), ("//evil.example", False), ("/settings", False)])
@@ -507,13 +675,15 @@ def test_an_app_removed_since_takes_its_records_out_of_the_briefing(monkeypatch)
     brief, _ = company(monkeypatch, {**FINANCE, **SUPPORT})
     assert without_removed_apps(brief, {"c-quickbooks", "c-zendesk"}) == brief
     left = without_removed_apps(brief, {"c-zendesk"})
-    assert "Acme" not in str(left) and "QuickBooks" not in str({**left, "summary": left["summary"][:-1]}) and "zendesk:new_tickets" in found(left)
-    assert left["summary"][-1] == "QuickBooks has been removed since, so its records aren't shown." and area(left, "finance")["state"] == "not_connected"
+    assert "Acme" not in str(left) and "QuickBooks" not in str({**left, "summary": left["summary"][:-1], "removed": []}) and "zendesk:new_tickets" in found(left)
+    assert left["removed"] == left["summary"][-1:] == ["QuickBooks has been removed since, so its records aren't shown."] and area(left, "finance")["state"] == "not_connected"
 
 
-def test_hiring_says_nothing_about_people():
-    brief = assess([Reading("greenhouse", "Greenhouse", "people", "jobs", [{"id": "1", "name": "Engineer", "state": "open", "created": NOW - timedelta(days=120)}])], now=NOW)
-    assert [f["id"] for f in brief["findings"]] == ["greenhouse:old_roles"]
+def test_hiring_says_nothing_about_people(monkeypatch):
+    role = {"id": 1, "name": "Engineer", "status": "open", "opened_at": ago(120), "notes": "Priya was let go", "hiring_team": {"recruiters": [{"name": "Dana Whitfield"}], "hiring_managers": [{"name": "Sam Okafor"}]}}
+    brief, _ = company(monkeypatch, {"greenhouse": [role]})
+    assert [f["id"] for f in brief["findings"]] == ["greenhouse:old_roles"] and brief["findings"][0]["records"][0]["name"] == "Engineer"
+    assert not [name for name in ("Priya", "Dana", "Whitfield", "Sam", "Okafor") if name in str(brief)]
     assert {s.action for s in reads.SOURCES if s.area == "people"} == {"greenhouse.jobs.list"}
 
 
@@ -558,7 +728,7 @@ def test_an_analysis_saves_its_progress_and_says_when_it_is_whole(monkeypatch):
         monkeypatch.setattr(Query, "eq", lambda self, key, value: self if key == "status" else Query_eq(self, key, value))
         company(monkeypatch, {"quickbooks": answer})
         assert worker.process_queued_sweep(db, {"id": "s", "org_id": ORG}, SimpleNamespace())["status"] == status
-        assert db.written[1]["results"]["progress"] == {"reading": "QuickBooks", "done": 0, "total": 1}
+        assert db.written[1]["results"]["progress"] == {"reading": "QuickBooks", "done": 0, "total": 1, "apps": [{"app": "quickbooks", "label": "QuickBooks"}]}
         assert db.written[-1]["status"] == status and db.written[-1]["results"]["briefing"]["complete"] is (status == "completed")
 
 

@@ -100,6 +100,9 @@ def list_accessible_customers(
     return out
 
 
+MAX_PAGES = 10  # Google answers with up to 10,000 rows a page, which is also the most anyone can ask for here.
+
+
 def _search(
     access_token: str,
     customer_id: str,
@@ -121,7 +124,7 @@ def _search(
     rows: list[dict[str, Any]] = []
     page_token: str | None = None
     with httpx.Client(timeout=TIMEOUT_SEC) as client:
-        while True:
+        for _ in range(MAX_PAGES):
             payload: dict[str, Any] = {"query": query}
             if page_token:
                 payload["pageToken"] = page_token
@@ -139,8 +142,8 @@ def _search(
                 return rows[:want]
             page_token = str(data.get("nextPageToken") or "").strip() or None
             if not page_token:
-                break
-    return rows
+                return rows
+    raise GoogleAdsAPIError(f"Google Ads still had more after {MAX_PAGES} pages")  # A cut list must not pass for a whole one.
 
 
 def list_campaigns(
@@ -374,7 +377,7 @@ def performance_report(
         clauses.append(f"campaign.id = {cid}")
     where = " AND ".join(clauses)
     query = (
-        "SELECT campaign.id, campaign.name, segments.date, "
+        "SELECT campaign.id, campaign.name, segments.date, customer.currency_code, "
         "metrics.impressions, metrics.clicks, metrics.cost_micros, "
         "metrics.conversions, metrics.ctr, metrics.average_cpc "
         f"FROM campaign WHERE {where} "
@@ -398,6 +401,7 @@ def performance_report(
                 "campaign_id": str(campaign.get("id") or ""),
                 "campaign_name": campaign.get("name"),
                 "date": segments.get("date"),
+                "currency_code": (row.get("customer") or {}).get("currencyCode"),
                 "impressions": metrics.get("impressions"),
                 "clicks": metrics.get("clicks"),
                 "cost_micros": metrics.get("costMicros"),

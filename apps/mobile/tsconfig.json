@@ -16,7 +16,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
-    "paths": { "@web/*": ["../web/*"], "@companion/*": ["../desktop/src/lib/*"] }
+    "paths": { "react": ["./node_modules/@types/react"], "react/*": ["./node_modules/@types/react/*"], "@web/*": ["../web/*"], "@companion/*": ["../desktop/src/lib/*"] }
   },
   "include": ["src", "qa"]
 }

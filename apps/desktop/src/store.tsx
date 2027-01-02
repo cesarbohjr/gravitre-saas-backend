@@ -13,7 +13,7 @@ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/open-links"
 import { BUILD_PROFILE } from "./lib/profile"
 
-export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
+export type View = "home" | "brief" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
 
 export type Nav = {
@@ -22,6 +22,8 @@ export type Nav = {
   select?: string | null
   /** Text to send as soon as Ask opens (home ask bar, chips, command bar). */
   ask?: string | null
+  /** Read the answer to `ask` aloud where Voice is available. */
+  aloud?: boolean
   /** Voice view starts listening right away (push-to-talk shortcut). */
   listen?: boolean
 }

@@ -120,9 +120,10 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
     from app.services.business_assessment import assess
     from app.services.business_assessment_reads import read_business
 
-    def on_read(label: str, done: int, total: int) -> None:
+    def on_read(done: int, apps: list[dict[str, str]]) -> None:
+        now = {"reading": apps[done]["label"], "done": done, "total": len(apps), "apps": apps}
         try:
-            (client.table("intelligence_overview_sweeps").update({"results": {"progress": {"reading": label, "done": done, "total": total}}})
+            (client.table("intelligence_overview_sweeps").update({"results": {"progress": now}})
              .eq("org_id", org_id).eq("id", sweep_id).eq("status", "running").execute())
         except Exception:
             pass  # Only the progress line is lost.

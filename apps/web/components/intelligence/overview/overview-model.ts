@@ -13,6 +13,7 @@
  *
  * Nothing is invented: a number with no evidence is null and renders as a dash.
  */
+import { answers, type BriefingSweep } from "@/components/briefing/briefing-model"
 import { withoutCodes } from "@/lib/intelligence/plain-memory"
 import type { FailureAlertWithEvidence, Forecast } from "@/components/intelligence/forecasts/forecast-model"
 import { buildForecasts } from "@/components/intelligence/forecasts/forecast-model"
@@ -781,7 +782,15 @@ export function thinkingSummary({
 
 // ---------------------------------------------------------------- what "Analyze my business" found
 
-export type DeeperSweep = "queued" | "limit" | "off" | "no-apps" | "failed"
+export type DeeperSweep = "queued" | "ready" | "partly" | "stopped" | "limit" | "off" | "no-apps" | "failed"
+
+type Briefing = Pick<BriefingSweep, "id" | "status" | "created_at">
+
+/** Where the briefing that was asked for is now. */
+export function briefingNow(state: DeeperSweep | null, asked: Briefing | null, latest?: Briefing | null): DeeperSweep | null {
+  if (state !== "queued" || !asked || !latest || !answers(asked, latest)) return state
+  return ({ completed: "ready", partial: "partly", failed: "stopped" } as const)[latest.status] ?? state
+}
 
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
@@ -814,17 +823,23 @@ export function analysisSummary({
     ]),
   ]
   const partial = missing.length > 0
+  const open = deeper === "queued" || deeper === "stopped" // The analysis isn't finished until the briefing is.
   const marked = found.length ? `${list(found)}, marked New below.` : ""
   return {
-    partial,
+    partial: partial || deeper === "partly" || deeper === "stopped",
     text: [
       partial
-        ? `Only part of the analysis finished. Gravitre couldn't check ${list(missing)}, so something may be missing.`
-        : found.length
-          ? "Analysis finished just now."
-          : "Analysis finished just now. Nothing new turned up.",
-      marked ? `It found ${marked}` : "",
-      deeper === "queued" ? "Your business briefing is being written from your apps' records, and appears on this page." : "",
+        ? `${open ? "The quick checks ended, but not all of them finished." : "Only part of the analysis finished."} Gravitre couldn't check ${list(missing)}, so something may be missing.`
+        : open
+          ? `The quick checks are done.${found.length ? "" : " They found nothing new."}`
+          : found.length || deeper === "ready" || deeper === "partly"
+            ? "Analysis finished just now."
+            : "Analysis finished just now. Nothing new turned up.",
+      marked ? `${open && !partial ? "They" : "It"} found ${marked}` : "",
+      deeper === "queued" ? "Your business briefing is still being written from your apps' records, and will appear on this page." : "",
+      deeper === "ready" ? "Your business briefing is ready." : "",
+      deeper === "partly" ? "Your business briefing is ready, but not everything could be read." : "",
+      deeper === "stopped" ? "The business briefing didn't finish. You can ask for it again." : "",
       deeper === "limit" ? "This month's business briefings are used up." : "",
       deeper === "failed" ? "The business briefing couldn't be started." : "",
     ]

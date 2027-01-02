@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
 import { age, greeting, initials, toAssignment, type Assignment } from "@companion/model"
 import heroArt from "@web/public/illustrations/home-hero.svg?url"
+import { briefingArt } from "@companion/../art"
 import { onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 
@@ -15,7 +16,9 @@ type Props = {
   name: string | null
   stillCurrent: () => boolean
   onTab: (tab: TodayTab) => void
-  onBack: () => void
+  onBack?: () => void
+  /** Opens the business briefing; only given to owners and admins. */
+  onBriefing?: () => void
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -49,7 +52,7 @@ export function recentResults(jobs: Assignment[]): Assignment[] {
  * Today: a one-screen summary of the workspace, from Core's own lists. It decides nothing: each
  * count opens the tab where the work is, and a count Core didn't send is a dash, never zero.
  */
-export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
+export function Today({ api, name, stillCurrent, onTab, onBack, onBriefing }: Props) {
   const [waiting, setWaiting] = useState<number | null>(null)
   const [jobs, setJobs] = useState<Assignment[] | null>(null)
   const [totals, setTotals] = useState<Totals | null>(null)
@@ -88,9 +91,11 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
 
   return (
     <main className="screen">
-      <div className="dnav">
-        <button className="nav-btn" aria-label="Back" onClick={onBack}><Icon name="back" /></button>
-      </div>
+      {onBack ? (
+        <div className="dnav">
+          <button className="nav-btn" aria-label="Back" onClick={onBack}><Icon name="back" /></button>
+        </div>
+      ) : null}
       <div className="hero">
       <span className="hero-art" aria-hidden="true"><img src={heroArt} alt="" /></span>
       <p className="eyebrow">{today}</p>
@@ -109,6 +114,13 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
       {quiet ? <p className="muted">Nothing needs a decision right now.</p> : null}
       {week ? <p className="td-week">{week}</p> : null}
       </div>
+      {onBriefing ? (
+        <button className="td-brief" onClick={onBriefing}>
+          <img src={briefingArt("briefing-easel")} alt="" />
+          <span><b>Business briefing</b><span>What your connected apps say needs you</span></span>
+          <Icon name="chev" size={18} />
+        </button>
+      ) : null}
       <div className="td-actions">
         <button className="srow linkrow td-ask" onClick={() => onTab("ask")}>
           <span className="td-ic td-ic-ask"><Icon name="bubble" size={19} /></span>

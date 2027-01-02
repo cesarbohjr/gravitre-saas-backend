@@ -80,7 +80,15 @@ function standIn(stored: Record<string, unknown>) {
 
 const approval = { id: "apr_1", title: "Update the deal stage to Proposal", status: "pending", type: "connector_write", created_at: "2026-12-10T09:00:00Z", context: { integration: "salesforce", label: "Update opportunity", args: { StageName: "Proposal" }, risk_level: "medium" } }
 
-async function open(page: Page, file: "popup.html" | "sidepanel.html", state: State, foreign: string[], errors: string[]) {
+const SAMPLE = JSON.parse(readFileSync(join(HERE, "..", "..", "web", "__tests__", "briefing", "sample.json"), "utf8")) as Record<string, unknown>
+let briefing: Record<string, unknown> = {}
+let asked: Record<string, unknown>[] = []
+test.beforeEach(() => {
+  briefing = { briefing: SAMPLE, latest_sweep: { id: "s1", status: "partial", created_at: "2027-01-01T08:02:00Z" }, readiness: { connector_count: 6 } }
+  asked = []
+})
+
+async function open(page: Page, file: "popup.html" | "sidepanel.html", state: State, foreign: string[], errors: string[], role?: "owner" | "member") {
   page.on("pageerror", (e) => errors.push(e.message))
   page.on("request", (r) => {
     const u = new URL(r.url())
@@ -91,13 +99,23 @@ async function open(page: Page, file: "popup.html" | "sidepanel.html", state: St
     if (state === "offline") return route.abort("internetdisconnected")
     const path = new URL(route.request().url()).pathname
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
-    if (path === "/api/auth/me") return json({ email: "owner@example.com", user: { full_name: "Owner" }, organizations: [{ id: "org_a", name: "Acme Holdings International" }, { id: "org_b", name: "Beta" }] })
+    if (path === "/api/auth/me") return json({ email: "owner@example.com", user: { full_name: "Owner" }, organizations: [{ id: "org_a", name: "Acme Holdings International", role: role ?? "owner" }, { id: "org_b", name: "Beta" }] })
     if (path === "/api/extension/session") return json({ connectedIntegrations: ["salesforce", "gmail"], orgId: "org_a" })
     if (path === "/api/approvals") return json({ approvals: [approval] })
     if (path === "/api/conversations") return json({ conversations: [] })
+    if (path === "/api/intelligence/overview") return json(briefing)
+    if (path === "/api/intelligence/overview/sweeps") {
+      briefing.latest_sweep = { id: "s2", status: "running", created_at: "2027-01-02T08:00:00Z", results: { progress: { reading: "HubSpot", done: 0, total: 1, apps: [{ app: "hubspot", label: "HubSpot" }] } } }
+      return json({ sweep: briefing.latest_sweep, started: true, message: "" })
+    }
+    if (path === "/api/extension/chat") {
+      asked.push(route.request().postDataJSON() as Record<string, unknown>)
+      return json({ answer: "Start with the tickets.", conversationId: "c1" })
+    }
     return json({})
   })
-  const stored = state === "signed-out" ? { gvConsent: { at: 1 } } : SIGNED_IN
+  // Given a role, the person has been past the first-run step; without one the panel opens on it.
+  const stored = state === "signed-out" ? { gvConsent: { at: 1 } } : role ? { ...SIGNED_IN, gvPrefs: { consentAt: 1 } } : SIGNED_IN
   const snapshot = { profile: { email: "owner@example.com", name: "Owner", orgName: "Acme Holdings International", organizations: [] }, connected: ["salesforce"], at: Date.now() - 60_000 }
   await page.addInitScript(standIn, state === "offline" ? { ...stored, snapshot } : stored)
   await page.addInitScript({ content: BACKGROUND })
@@ -105,7 +123,8 @@ async function open(page: Page, file: "popup.html" | "sidepanel.html", state: St
   await page.waitForLoadState("networkidle")
 }
 
-async function check(page: Page, label: string) {
+/** `row` scrolls sideways on purpose, as the design has it; what is inside may run past the edge. */
+async function check(page: Page, label: string, row = "none") {
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
   await page.addScriptTag({ path: axePath() })
   const violations = await page.evaluate(async (tags) => {
@@ -116,11 +135,12 @@ async function check(page: Page, label: string) {
   test.info().annotations.push({ type: `axe ${label}`, description: JSON.stringify(violations) })
   const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
   expect(serious, `${label}: ${JSON.stringify(serious, null, 2)}`).toEqual([])
-  const cut = await page.evaluate(() =>
+  const cut = await page.evaluate((row) =>
     [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((e) => !e.parentElement?.closest(row))
       .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > document.documentElement.clientWidth + 0.5 })
       .map((e) => `${e.tagName.toLowerCase()}.${String(e.className)} "${(e.textContent || "").trim().slice(0, 30)}"`),
-  )
+  row)
   expect(cut, `${label}: nothing past the right edge`).toEqual([])
 }
 
@@ -201,3 +221,47 @@ for (const state of ["signed-in", "signed-out", "offline"] as const) {
     expect(foreign, "no request outside Gravitre").toEqual([])
   })
 }
+
+for (const width of [400, 320]) {
+  test(`side panel briefing at ${width} CSS px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    const foreign: string[] = []
+    const errors: string[] = []
+    await open(page, "sidepanel.html", "signed-in", foreign, errors, "owner")
+    await page.evaluate(() => { const w = window as unknown as { opened: string[]; chrome: { tabs: { create: (x: { url: string }) => Promise<object> } } }; w.opened = []; w.chrome.tabs.create = async ({ url }) => { w.opened.push(url); return {} } })
+    await page.getByRole("tab", { name: "Briefing" }).click()
+    await expect(page.getByText("4 things need your attention")).toBeVisible()
+    await check(page, `side panel briefing ${width}`, ".bz-areas")
+    await keyboard(page, `side panel briefing ${width}`)
+    await page.getByRole("button", { name: "Make this a goal" }).first().click()
+    await page.getByRole("button", { name: /^Sign in/ }).first().click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      `${APP}/intelligence/briefing?goal=zendesk%3Awaiting_tickets&ws=org_a&env=production`,
+      `${APP}/connectors/c-fresh?ws=org_a&env=production`,
+    ])
+    await page.getByRole("button", { name: /^See the 14 tickets/ }).click()
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await check(page, `side panel briefing records ${width}`, ".bz-areas")
+    await page.keyboard.press("Escape")
+    await page.getByLabel("Ask about this briefing").fill("Which one costs the most?")
+    await page.getByRole("button", { name: "Read again" }).click()
+    await expect(page.getByRole("button", { name: "Reading…" })).toBeDisabled()
+    await expect(page.getByLabel("Ask about this briefing")).toHaveValue("Which one costs the most?")
+    await page.getByLabel("Ask about this briefing").press("Enter")
+    await expect(page.getByText("Start with the tickets.")).toBeVisible()
+    expect(String(asked[0].message)).toContain("Which one costs the most?")
+    expect(String(asked[0].message)).toContain("14 tickets")
+    expect(JSON.stringify(asked[0]), "the open page is not sent with it").not.toContain("linkedin.com")
+    expect(errors, "no script errors").toEqual([])
+    expect(foreign, "no request outside Gravitre").toEqual([])
+  })
+}
+
+test("the briefing is not offered to a member", async ({ page }) => {
+  const errors: string[] = []
+  await page.setViewportSize({ width: 400, height: 800 })
+  await open(page, "sidepanel.html", "signed-in", [], errors, "member")
+  await expect(page.getByRole("tab", { name: "Approvals" })).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Briefing" })).toHaveCount(0)
+  expect(errors).toEqual([])
+})

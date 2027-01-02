@@ -16,9 +16,10 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // "member": the reviewer keeps the run, Goal and Chat pages open while the journey removes them or makes them a viewer (or, in the
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
 // "cited": a member asks Chat, opens the answer's sources and clicks the document. What opens is recorded.
+// "briefing": the owner has the business read, follows it, opens the briefing and takes its advice to the goal form; a member is told who it is for.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited" | "briefing"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; start: string; out: string; reviewer: Person; requester: Person
   useful?: string; provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
@@ -373,6 +374,41 @@ test("open the passage an answer came from", async ({ page }) => {
   await expect(dialog.locator("blockquote")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Handling manual" }).first()).toBeVisible() // The Sources are still open.
   write({ said, list, ...shown, chatWas, chatIs: await chat.getAttribute("data-gravitre-ai-shell-mode") })
+})
+
+test("read the business, then act on the briefing", async ({ browser }) => {
+  test.skip(input.phase !== "briefing")
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const asked: number[] = []
+  page.on("response", (r) => { if (r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/overview/sweeps")) asked.push(r.status()) })
+  await signIn(page, input.requester)
+  await page.goto("/intelligence/briefing")
+  const main = page.getByRole("main")
+  const again = main.getByRole("button", { name: "Read again" })
+  await expect(again).toBeEnabled({ timeout: 180_000 })
+  await again.click()
+  await expect(main.getByRole("button", { name: "Reading…" })).toBeDisabled()
+  await expect(main).toContainText("Reading again")
+  const during = await main.innerText()
+  await expect(again).toBeEnabled({ timeout: 150_000 })
+  await expect(main).not.toContainText("Reading again")
+  const briefing = (await main.innerText()).slice(0, 6000)
+  await page.screenshot({ path: input.out.replace(/json$/, "png"), fullPage: true })
+  // The first thing to do opens the New goal form, filled in, and saves nothing by itself.
+  await main.getByRole("button", { name: "Make this a goal" }).first().click()
+  await page.waitForURL(/\/goals/)
+  await expect(page.locator("#goal-objective")).not.toHaveValue("")
+  const goal = await page.getByRole("dialog").locator("textarea, input:not([type=checkbox])").evaluateAll((all) => all.map((e) => (e as HTMLInputElement).value))
+  write({ asked, during, briefing, goal, url: page.url() })
+  await context.close()
+  const other = await browser.newContext()
+  const theirs = await other.newPage()
+  await signIn(theirs, input.reviewer)
+  await theirs.goto("/intelligence/briefing")
+  await expect(theirs.getByText("The business briefing is for owners and admins")).toBeVisible({ timeout: 180_000 })
+  write({ asked, during, briefing, goal, url: page.url(), member: (await theirs.getByRole("main").innerText()).slice(0, 2000) })
+  await other.close()
 })
 
 test("read a workflow run on the run and Chat pages", async ({ browser }) => {

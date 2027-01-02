@@ -6351,8 +6351,52 @@ Limits:
 - Messages are normally kept without saying which account they came from. They count while that app is in use. With two accounts of one app and only one in use, a message from the other may be quoted.
 - When an app is disconnected, its records are hidden from the earlier briefing but stay in the saved analysis. Whether to delete them is an owner decision.
 - An analysis that read nothing still counts as used. That is an owner decision too.
-- No notice is sent when a briefing is ready. The redesigned screens are drafts awaiting the owner's approval.
+- No notice is sent when a briefing is ready. The drafts mentioned here were replaced by the owner's own design, recorded below.
 
 Status: IMPLEMENTED and TESTED on synthetic data. A1 to A14 are not yet scored, and the Master Plan item stays OPEN.
 
 Hosted checks on the commit before this work, `17283958` (tree `884a10fe`), all passed: complete backend 53195739974, startup 53195739946, static 53195739945, web 53195739935, accessibility 53195739939.
+
+### Analyze my business: first score, fixes and the new design, 2 January 2027
+
+**First score, on `d9e2f6d325269ce12e1f11913f665f4ecd62ca86` (tree `a92bd4fce8fee35fd1a9f0199ac5d4aef1f57507`).** An AI evidence reviewer started by this session, which wrote none of the code, scored it: **4 of 14 met (A3, A5, A10, A14)**; A1, A2, A4, A6 to A9 and A11 to A13 partly. Every total it worked out by hand matched. Two corrections to the record above: "progress" in the 7 of 7 row was checked through the server's answers only, not in a browser, and the local run turned the worker on, which is off by default.
+
+Hosted checks on that commit, all passed: static 53209453423, web 53209453417, startup 53209453422, accessibility 53209453455, complete backend 53209453447, website Voice recovery 53209453500. Two jobs in them were skipped as configured: `screenshots` and the provider sandbox.
+
+**Fixes.** One commit answers all ten partly met criteria. Code review 250 held it on four points; 251 accepted it once they were fixed. During that work a ranking exception was added and then removed again, so findings keep one order. It has not been scored again yet.
+
+**The new design.** The owner supplied the design and asked for it to replace the earlier drafts. One component now draws the briefing everywhere:
+
+| Where | How a person gets to it |
+|---|---|
+| Website, tablet and phone browser | Intelligence, then Business briefing (`/intelligence/briefing`) |
+| Desktop app | Briefing, after Home |
+| iPhone and Android app | The card on Today, or Account |
+| Browser side panel | The Briefing tab |
+
+- It shows five parts in one order: what needs attention, where to start, what else stood out, each area, and what was read. Reading, nothing to act on, every app failed and first visit each have their own state.
+- Read again, Talk it through, Make this a goal, See the records, Sign in again and Connect all act on the real service. Outside the website, a goal or a sign-in opens the website; no figure is put in the address.
+- Only owners and admins get a briefing. The server decides that; the apps also don't offer it to members.
+- The side panel can't import the website's component, so it carries a built copy. A test fails while that copy is behind.
+
+**What review found.** Code review 252 held the design on four points: the phone could ask Chat the same question again after leaving and returning; the phone and side panel could say everything connected was read when it wasn't; the notice that an app had been removed was missing; and a page could give an all-clear when the only connected app couldn't be read. Review 253 held one of the fixes, because the website could stay on "Reading". Review 254 accepted the result. Every one of these now has a test.
+
+| Check | Result |
+|---|---|
+| Full local stack, every events section | 101 of 101, on the code before the last fix |
+| Full local stack, briefing section, final code | 12 of 12. Three are new and use a real browser: the page follows a reading and shows what it says, its first advice fills in the goal form and saves nothing, and a member sees none of it |
+| Website tests | 3,631 passed, 5 skipped |
+| Desktop, phone and side panel tests | 207, 339 and 13 passed |
+| Side panel in a browser, 400 and 320 pixels wide, light and dark | 24 passed, accessibility and keyboard included. Run before the last fix |
+| Related backend tests | 1,476 passed, 4 skipped |
+
+The first try at the browser step was refused with "quota reached": that throwaway workspace had used its 25 briefings for the month. Its local count was cleared and the step run again.
+
+Limits:
+
+- The desktop, phone and side panel were checked as simulated clients with stand-in data. No installed app, real phone or real voice was used.
+- If a briefing finishes while the list of connected apps keeps failing to load, the website goes on saying it is reading until that list loads.
+- A repeated-incident title still carries the service name from the incident app when it is sent to Chat.
+- No notice is sent when a briefing is ready.
+
+Status: IMPLEMENTED and TESTED on synthetic data. The Master Plan item stays OPEN. Still missing, beyond A1 to A14: qualifying the Nexus capabilities first, or a recorded reason for not using each; outside research; forecasts kept apart from facts; more depth in each department; expectations labelled independently; a goal followed through approval and refusal to a verified result; and measured cost.

@@ -12,7 +12,9 @@ export default defineConfig(({ mode }) => {
   return {
   plugins: [react()],
   // Pure view-model modules shared with the web app (no web-only imports).
+  // Shared screens live in apps/web; they use this app's own React.
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: { "@web": fileURLToPath(new URL("../web", import.meta.url)) },
   },
   // Vitest owns src/**; tests/*.mjs run under node:test (pnpm test runs both).

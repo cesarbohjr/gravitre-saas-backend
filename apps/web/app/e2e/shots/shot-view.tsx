@@ -7,6 +7,7 @@ import ConnectorsPage from "@/app/(app)/connectors/page"
 import HomePage from "@/app/(app)/home/page"
 import IntelligencePage from "@/app/(app)/intelligence/page"
 import { IntelligenceOverlaysProvider } from "@/components/intelligence/overlays/intelligence-overlays"
+import BusinessBriefingPage from "@/app/(app)/intelligence/briefing/page"
 import IntelligencePerformancePage from "@/app/(app)/intelligence/performance/page"
 import IntelligencePredictivePage from "@/app/(app)/intelligence/predictive/page"
 import IntelligenceReportsPage from "@/app/(app)/intelligence/reports/page"
@@ -61,6 +62,7 @@ export const SHOT_SURFACES = {
   connectors: ConnectorsPage,
   home: HomePage,
   "intelligence-field": IntelligencePage,
+  "intelligence-briefing": BusinessBriefingPage,
   "intelligence-performance": IntelligencePerformancePage,
   "intelligence-predictive": IntelligencePredictivePage,
   "intelligence-reports": IntelligenceReportsPage,
