@@ -18,6 +18,7 @@ from app.services.confluence_sync_service import (
     search_confluence_spaces,
     set_confluence_sync_config,
 )
+from app.workflows.audit import write_audit_event
 
 router = APIRouter(prefix="/api/connectors", tags=["confluence-sync"])
 
@@ -32,7 +33,7 @@ class ConfluenceSyncTarget(BaseModel):
 class ConfluenceSyncUpdate(BaseModel):
     targets: list[ConfluenceSyncTarget] | None = None
     department_id: str | None = Field(default=None, alias="departmentId")
-    # Every page only for the people here who can see it in Confluence, not just those limited there.
+    # Every page only for the people here who can see it in Confluence, not just those limited there. It starts that way.
     readers_only: bool | None = Field(default=None, alias="readersOnly")
 
     model_config = {"populate_by_name": True}
@@ -80,12 +81,12 @@ def update_confluence_sync(
     connector_id: str,
     body: ConfluenceSyncUpdate,
     org_id: Annotated[str, Depends(get_org_context)],
-    _user: Annotated[dict, Depends(get_current_user)],
+    user: Annotated[dict, Depends(get_current_user)],
     _admin: Annotated[None, Depends(require_admin)],
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     client = shared_service_client(settings, create_client)
-    _load_confluence_connector(client, org_id, connector_id)
+    before = get_confluence_sync_status(_load_confluence_connector(client, org_id, connector_id))
     targets = None
     if body.targets is not None:
         targets = [t.model_dump() for t in body.targets]
@@ -97,6 +98,9 @@ def update_confluence_sync(
         department_id=body.department_id,
         readers_only=body.readers_only,
     )
+    if saved["readers_only"] != before["readers_only"]:
+        write_audit_event(client, org_id=org_id, actor_id=str(user["user_id"]), action="knowledge.readers.changed",
+                          resource_type="connector", resource_id=connector_id, metadata={"readersOnly": saved["readers_only"]})
     return {"connector_id": connector_id, **saved}
 
 

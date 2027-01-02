@@ -4,7 +4,7 @@ import type { BriefingAnswer } from "@web/components/briefing/use-briefing"
 import { personName } from "@web/lib/display-names"
 import { safeLink, type LinkScope } from "./links"
 import type { InboxRow } from "./inbox"
-import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
+import { answerSources, SOURCE_TOOLS, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { ToolInvocation } from "@web/lib/chat-steps"
 import type { DesktopSession } from "./session"
 import { BUILD_PROFILE } from "./profile"
@@ -178,6 +178,7 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
+  let record: unknown = null
   const handle = (block: string) => {
     const data = block
       .split("\n")
@@ -196,8 +197,7 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
       events.onText?.(out.text)
     } else if (event.type === "data-intelligence" && event.data && typeof event.data === "object") {
       const intel = event.data as Record<string, unknown>
-      const sources = parseContextSources(intel.contextSources)
-      if (sources) out.sources = sources
+      if (intel.contextSources) record = intel.contextSources
       if (str(intel.messageId)) out.messageId = str(intel.messageId)
       const pending = pendingTaskOf(intel.pendingTask)
       if (pending) out.pendingTask = pending
@@ -231,6 +231,7 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
   }
   if (buffer.trim()) handle(buffer)
   out.text = out.text.trim()
+  out.sources = answerSources(record, out.steps.filter((s) => s.state === "result" && SOURCE_TOOLS.includes(s.toolName)).map((s) => s.result))
   return out
 }
 

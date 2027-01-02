@@ -28,6 +28,13 @@ const ANSWER = [
   ev({ type: "data-intelligence", data: { messageId: "answer-1", contextSources: { used: [{ name: "SLA tickets", kind: "Zendesk", texts: ["41 tickets passed their SLA."] }, { name: "Support team", kind: "Memory" }], skipped: [{ reason: "not_connected", label: "HubSpot", count: 2 }], summary: null } } }),
   ev({ type: "data-suggestions", data: { suggestions: ["What's driving it?"] } }),
 ].join("")
+/** Chat's default path: no record of sources, only what its searches found. */
+const SEARCHED = [
+  ev({ type: "tool-input-available", toolCallId: "1", toolName: "searchKnowledgeBase", input: {} }),
+  ev({ type: "tool-output-available", toolCallId: "1", output: { results: [{ title: "Refund policy", sourceId: "s1", passageId: "p1", snippet: "Refunds" }, { title: "Price list", url: "https://example.com/prices", snippet: "Pro is $40." }] } }),
+  ev({ type: "text-delta", id: "t", delta: "Within 30 days." }),
+  ev({ type: "data-intelligence", data: { messageId: "answer-2" } }),
+].join("")
 /** Turned down before it began. */
 const BUSY = "busy"
 const FAILED = ev({ type: "error", errorText: "HubSpot stopped responding." })
@@ -135,6 +142,23 @@ it("an answer carries its steps, sources, actions and what to ask next", async (
   for (const name of ["Copy", "Ask again", "Read aloud"]) expect([...host.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === name), name).toBe(true)
   await press("What's driving it?")
   expect(calls.filter((c) => c.path === "/api/assistant/chat")).toHaveLength(2)
+})
+
+it("an answer without a record of sources lists what its searches found, and each opens", async () => {
+  for (const quick of [false, true]) {
+    const { host, press, ask } = await open({ replies: [SEARCHED], quick })
+    await ask("What is the refund policy?")
+    await tick()
+    const sources = host.querySelector(".gc-srcs")!
+    for (const part of ["2 sources", "Refund policy · Your knowledge", "Price list · Web"]) expect(sources.textContent).toContain(part)
+    await press("Refund policy · Your knowledge")
+    await tick()
+    expect(calls.some((c) => c.path === "/api/rag/passages/p1")).toBe(true)
+    await press("Price list · Web")
+    expect(sources.textContent).toContain("Pro is $40.")
+    await act(async () => root?.unmount())
+    root = null
+  }
 })
 
 it("the message box attaches, picks an agent, talks and sends; the header continues elsewhere", async () => {

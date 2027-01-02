@@ -123,6 +123,7 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
          "config": {"notion_sync_targets": ["p1"], "notion_rag_source_id": "s1", "managed_knowledge_refresh": {"every": "1h"}}, "sync_frequency": "24h", "last_sync_at": _iso(0.1)},
         {"id": "c2", "name": "Zendesk", "type": "zendesk", "status": "active", "config": {}, "sync_frequency": None},
         {"id": "c3", "name": "Confluence", "type": "confluence", "status": "paused", "config": {}},
+        {"id": "c5", "name": "Team wiki", "type": "confluence", "status": "paused", "config": {"confluence_sync_targets": [{"id": "S1"}], "confluence_readers_only": True}},
         {"id": "c4", "name": "HubSpot", "type": "hubspot", "status": "active",
          "config": {"hubspot_knowledge_sync_enabled": False}},
     ]
@@ -151,6 +152,8 @@ def test_knowledge_sync_overview_aggregates_days_status_and_kill_switch():
     assert by_name["Zendesk"]["status"] == "failed"
     assert by_name["Zendesk"]["lastError"] == "401 expired"
     assert by_name["Confluence"]["status"] == "paused"
+    # What is saved, which pages read there and then follow as well. Other apps have no such choice.
+    assert [by_name[n]["readersOnly"] for n in ("Team wiki", "Confluence", "Notion")] == [True, False, None]
     assert by_name["HubSpot"]["status"] == "not_configured"
     assert out["sourcesSyncing"] == 2
 

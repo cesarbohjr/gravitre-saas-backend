@@ -446,6 +446,10 @@ async def _run_side_panel_chat(*, agent_rows: list[dict], agent_id: str | None, 
             sse_type="data-intelligence",
             payload={"data": {"contextSources": {"summary": "1 source", "used": [{"name": "HubSpot", "kind": "hubspot"}], "skipped": []}}},
         )
+        rows = [{"title": "Refunds", "passageId": "p1"}]
+        for call, name, output in (("1", "searchKnowledgeBase", {"results": rows}), ("2", "getAnalytics", {"results": ["secret"]}), ("3", "searchWeb", {"sources": [{"title": "Prices"}]})):
+            yield AssistantStreamEvent(sse_type="tool-input-available", payload={"toolCallId": call, "toolName": name, "input": {}})
+            yield AssistantStreamEvent(sse_type="tool-output-available", payload={"toolCallId": call, "output": output})
         yield AssistantStreamComplete(
             full_content="Here's the plan.",
             tool_results=[],
@@ -492,6 +496,7 @@ async def test_extension_chat_returns_sources_and_plan_and_uses_org_agent():
 
     assert captured.get("agent_id") == "agent-1"
     assert out["contextSources"]["used"][0]["name"] == "HubSpot"
+    assert out["searches"] == [{"results": [{"title": "Refunds", "passageId": "p1"}]}, {"results": [{"title": "Prices"}]}]
     assert out["pendingTask"]["title"] == "Plan for Northwind"
     # A new conversation is marked as started in the extension.
     chain.update.assert_called_with({"surface": "extension"})

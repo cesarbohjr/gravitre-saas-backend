@@ -25,6 +25,16 @@ import {
   type KnowledgeSource,
   type KnowledgeSyncOverview,
 } from "@/lib/settings-api/enterprise"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { SetError, SetNote, SetPill, SetSkeleton, SetSwitch, formatAgo, formatMoment } from "./settings-kit"
 
 function dayLabel(iso: string): string {
@@ -41,6 +51,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
   })
   const [syncing, setSyncing] = useState<Record<string, boolean>>({})
   const [choosing, setChoosing] = useState<string | null>(null)
+  const [sharing, setSharing] = useState<KnowledgeSource | null>(null)
   const [fullSync, setFullSync] = useState(false)
   const [announce, setAnnounce] = useState("")
 
@@ -81,6 +92,21 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
       setAnnounce(every === "off" ? `${source.name} no longer refreshes by itself` : `${source.name} now refreshes by itself`)
     } catch (err) {
       toast.error(`${source.name}: ${err instanceof Error ? err.message : "the automatic refresh wasn't changed"}`)
+    } finally {
+      await mutate()
+      setChoosing(null)
+    }
+  }
+
+  const chooseReaders = async (source: KnowledgeSource, readersOnly: boolean) => {
+    setChoosing(source.connectorId)
+    try {
+      await knowledgeSyncApi.chooseReaders(source.connectorId, readersOnly)
+      const note = `${source.name}: pages already copied follow this from the next sync, and pages opened live follow it now`
+      setAnnounce(note)
+      toast.success(note)
+    } catch (err) {
+      toast.error(`${source.name}: ${err instanceof Error ? err.message : "who can see it wasn't changed"}`)
     } finally {
       await mutate()
       setChoosing(null)
@@ -244,6 +270,19 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                               <option value="7d">Refresh every week</option>
                             </select>
                           ) : null}
+                          {isAdmin && typeof source.readersOnly === "boolean" ? (
+                            <select
+                              className="gs-select"
+                              style={{ marginTop: 6, maxWidth: 220 }}
+                              aria-label={`Who can see ${source.name} here`}
+                              value={source.readersOnly ? "theirs" : "everyone"}
+                              disabled={choosing !== null}
+                              onChange={(e) => (e.target.value === "theirs" ? void chooseReaders(source, true) : setSharing(source))}
+                            >
+                              <option value="theirs">Only who can see it in Confluence</option>
+                              <option value="everyone">Shared here, except limited pages</option>
+                            </select>
+                          ) : null}
                         </div>
                         <div className="gs-td">
                           <SetPill tone={meta.tone} dot live={running || source.status === "syncing"}>
@@ -292,6 +331,22 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
           </section>
         </>
       )}
+
+      <AlertDialog open={sharing !== null} onOpenChange={(open) => (open ? null : setSharing(null))}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Share {sharing?.name} here?</AlertDialogTitle>
+            <AlertDialogDescription>
+              People who can&apos;t see these pages in Confluence will be able to read them in Gravitre: everyone in this workspace, or in the
+              department the source is given to. Pages limited in Confluence stay limited.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep as it is</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void (sharing && chooseReaders(sharing, false))}>Share these pages</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <section className="gs-card">
         <details>

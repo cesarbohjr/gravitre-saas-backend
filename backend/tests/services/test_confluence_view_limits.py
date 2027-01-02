@@ -348,6 +348,19 @@ def test_with_the_setting_an_open_page_is_only_for_those_who_can_see_its_space(s
     assert _for_whom(client, went) == {("user-ana", "user-ben"): {"1", "4", "5"}, ("user-ana",): {"2", "3"}} and _active_ids(client) == []
 
 
+def test_spaces_added_for_the_first_time_start_with_who_can_see_them_there_and_others_stay_as_they_are():
+    chosen = lambda client: next(r for r in client.tables["connectors"] if r["id"] == CONN)["config"].get(conf.AS_IN_CONFLUENCE)  # noqa: E731
+    space = [{"id": "S1", "type": "space"}]
+    for before, choice, after in (({"confluence_sync_targets": []}, None, True), ({"confluence_sync_targets": []}, False, False), ({"confluence_sync_targets": space}, None, None),
+                                  ({"confluence_sync_targets": [], conf.AS_IN_CONFLUENCE: False}, None, False)):
+        client = _workspace(**before)
+        conf.set_confluence_sync_config(client, ORG, CONN, targets=space, readers_only=choice)
+        assert chosen(client) is after, (before, choice)
+    client = _workspace(confluence_sync_targets=[])
+    conf.set_confluence_sync_config(client, ORG, CONN, targets=[])
+    assert chosen(client) is None
+
+
 @pytest.mark.parametrize(("who", "role", "sees"), [("user-ana", "member", {"1", "2"}), ("user-ben", "member", {"1"}), (None, None, {"1"}), (str(UUID(int=7)), "admin", {"1", "2"}), (str(UUID(int=8)), "member", {"1"})])
 def test_a_page_read_there_and_then_is_only_for_who_may_see_it_there(site, monkeypatch, who, role, sees):
     from app.services import connected_files_browse_service as browse

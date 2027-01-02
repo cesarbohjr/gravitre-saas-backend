@@ -1889,6 +1889,8 @@ async def chat_from_extension(
     complete: AssistantStreamComplete | None = None
     streamed: list[str] = []
     context_sources: dict[str, Any] | None = None
+    called: dict[str, str] = {}
+    searches: list[dict[str, Any]] = []
     # Same streaming entrypoint as main chat (execute_task_streaming → unified-turn LIVE).
     async for event in intelligence.execute_task_streaming(
         settings=settings,
@@ -1919,6 +1921,12 @@ async def chat_from_extension(
             data = event.payload.get("data")
             if isinstance(data, dict) and isinstance(data.get("contextSources"), dict):
                 context_sources = data["contextSources"]
+        elif isinstance(event, AssistantStreamEvent) and event.sse_type == "tool-input-available":
+            called[str(event.payload.get("toolCallId"))] = str(event.payload.get("toolName"))
+        elif isinstance(event, AssistantStreamEvent) and event.sse_type == "tool-output-available":
+            found = event.payload.get("output")
+            if called.get(str(event.payload.get("toolCallId"))) in {"searchKnowledgeBase", "searchWeb", "web_search"} and isinstance(found, dict):
+                searches.append({"results": found.get("results") or found.get("sources") or []})
 
     answer = (complete.full_content if complete else "").strip() or "".join(streamed).strip()
     pending_task = getattr(complete, "pending_task", None) if complete else None
@@ -1946,6 +1954,7 @@ async def chat_from_extension(
         path = "execute_task_streaming+page_context_answer"
         pending_task = None
         tool_results = []
+        context_sources, searches = None, []  # The page answered, not these.
 
     # Persist turn the same way assistant chat does (best-effort).
     try:
@@ -2020,5 +2029,7 @@ async def chat_from_extension(
         "success": bool(answer),
         # Same "sources used / left out" and staged-plan payloads the web chat shows.
         "contextSources": context_sources,
+        # What the answer's searches found: on the default Chat path, all there is to say where it came from.
+        "searches": searches,
         "pendingTask": pending_task if isinstance(pending_task, dict) else None,
     }

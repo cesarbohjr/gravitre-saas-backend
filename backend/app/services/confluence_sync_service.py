@@ -130,6 +130,8 @@ def set_confluence_sync_config(
                     "key": str(item.get("key") or ""),
                 }
             )
+        if normalized and not config.get("confluence_sync_targets") and AS_IN_CONFLUENCE not in config:
+            config[AS_IN_CONFLUENCE] = True  # Spaces added for the first time stay with who can see them there, until an admin shares them.
         config["confluence_sync_targets"] = normalized
     if department_id is not None:
         if department_id:
