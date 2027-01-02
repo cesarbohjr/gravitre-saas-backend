@@ -101,6 +101,7 @@ export function answerSources(record: unknown, searches: unknown[]): ContextSour
   const sent = parseContextSources(record)
   const used = (sent?.used ?? []).map((u) => ({ ...u }))
   const before = used.length
+  const from = new Map<ContextSourceUsed, string>() // Two files can share a name.
   for (const search of searches) {
     const found = search && typeof search === "object" ? (search as { results?: unknown; sources?: unknown }) : {}
     for (const item of Array.isArray(found.results) ? found.results : Array.isArray(found.sources) ? found.sources : []) {
@@ -123,8 +124,13 @@ export function answerSources(record: unknown, searches: unknown[]): ContextSour
       const name = str(row.title) || "Source"
       const kind = row.kind === "intelligence_pack" ? "Intelligence pack" : own ? "Your knowledge" : "Web"
       const opens: Pick<ContextSourceUsed, "passages" | "texts"> = passage ? { passages: [passage] } : text ? { texts: [text] } : {}
-      const same = used.find((u) => u.name === name && (u.url ?? "") === (passage ? "" : url) && Boolean(u.passages) === Boolean(passage))
-      if (!same) used.push({ name, kind, ...opens, ...(url && !passage ? { url } : {}) })
+      const source = str(row.sourceId)
+      const same = used.find((u) => u.name === name && (from.get(u) ?? source) === source && (u.url ?? "") === (passage ? "" : url) && Boolean(u.passages) === Boolean(passage))
+      if (!same) {
+        const added = { name, kind, ...opens, ...(url && !passage ? { url } : {}) }
+        used.push(added)
+        from.set(added, source)
+      }
       else if (passage) same.passages = [...same.passages!, passage]
       else if (text && !same.texts?.includes(text)) same.texts = [...(same.texts ?? []), text]
     }

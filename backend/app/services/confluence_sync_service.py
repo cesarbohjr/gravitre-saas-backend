@@ -86,8 +86,7 @@ def get_confluence_sync_status(connector: dict[str, Any]) -> dict[str, Any]:
         "targets": get_confluence_sync_targets(connector),
         "rag_source_id": config.get("confluence_rag_source_id"),
         "department_id": config.get("confluence_department_id"),
-        # Until spaces are added and nobody chose: how they will start.
-        "readers_only": config.get(AS_IN_CONFLUENCE, not get_confluence_sync_targets(connector)) is True,
+        "readers_only": config.get(AS_IN_CONFLUENCE) is True,
         "cloud_id": config.get("cloud_id"),
         "site_name": config.get("site_name"),
         "site_url": config.get("site_url"),

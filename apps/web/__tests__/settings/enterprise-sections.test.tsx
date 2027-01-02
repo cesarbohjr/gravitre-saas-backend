@@ -130,7 +130,7 @@ describe("Enterprise knowledge sync", () => {
     expect(mocks.readers).not.toHaveBeenCalled()
     expect(choice.value).toBe("theirs")
     await pick("everyone")
-    await press("Share with everyone")
+    await press("Share these pages")
     expect(mocks.readers).toHaveBeenLastCalledWith("c1", false)
     data.sources[0].readersOnly = false
     render(<EnterpriseKnowledgeSync isAdmin />)

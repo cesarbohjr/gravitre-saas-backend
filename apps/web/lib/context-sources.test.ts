@@ -6,17 +6,19 @@ const doc = (title: string, passageId: string) => ({ title, sourceId: "s1", pass
 describe("answerSources", () => {
   it("lists what the searches found when the answer came without a record", () => {
     const got = answerSources(null, [
-      { results: [doc("Refunds", "p1"), doc("Refunds", "p2"), doc("Refunds", "p2"), { title: "Old file", sourceId: "s2", snippet: "No passage" }, { kind: "memory", title: "m" }, { kind: "memory", title: "n" }, {}] },
+      { results: [doc("Refunds", "p1"), doc("Refunds", "p2"), doc("Refunds", "p2"), { title: "Old file", sourceId: "s2", snippet: "No passage" }, { title: "Old file", sourceId: "s3" }, { ...doc("Refunds", "p3"), sourceId: "s4" }, { kind: "memory", title: "m" }, { kind: "memory", title: "n" }, {}] },
       { sources: [{ title: "Prices", url: "https://example.com/p", excerpt: "$40" }, { title: "Odd", url: "javascript:alert(1)" }, { kind: "intelligence_pack", title: "Retail", snippet: "Peak is May." }] },
     ])
     expect(got?.used).toEqual([
       { name: "Refunds", kind: "Your knowledge", passages: ["p1", "p2"] },
       { name: "Old file", kind: "Your knowledge" },
+      { name: "Old file", kind: "Your knowledge" },
+      { name: "Refunds", kind: "Your knowledge", passages: ["p3"] },
       { name: "Agent memory", kind: "Memory" },
       { name: "Prices", kind: "Web", texts: ["$40"], url: "https://example.com/p" },
       { name: "Retail", kind: "Intelligence pack", texts: ["Peak is May."] },
     ])
-    expect(got?.usedCount).toBe(5)
+    expect(got?.usedCount).toBe(7)
   })
 
   it("keeps a record as sent and adds only what it lacks", () => {

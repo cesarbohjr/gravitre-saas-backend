@@ -102,7 +102,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
     setChoosing(source.connectorId)
     try {
       await knowledgeSyncApi.chooseReaders(source.connectorId, readersOnly)
-      const note = `${source.name}: this counts from its next sync`
+      const note = `${source.name}: pages already copied follow this from the next sync, and pages opened live follow it now`
       setAnnounce(note)
       toast.success(note)
     } catch (err) {
@@ -280,7 +280,7 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                               onChange={(e) => (e.target.value === "theirs" ? void chooseReaders(source, true) : setSharing(source))}
                             >
                               <option value="theirs">Only who can see it in Confluence</option>
-                              <option value="everyone">Everyone here, except limited pages</option>
+                              <option value="everyone">Shared here, except limited pages</option>
                             </select>
                           ) : null}
                         </div>
@@ -335,14 +335,15 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
       <AlertDialog open={sharing !== null} onOpenChange={(open) => (open ? null : setSharing(null))}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Share {sharing?.name} with everyone here?</AlertDialogTitle>
+            <AlertDialogTitle>Share {sharing?.name} here?</AlertDialogTitle>
             <AlertDialogDescription>
-              People who can&apos;t see these pages in Confluence will be able to read them in Gravitre, except pages limited there.
+              People who can&apos;t see these pages in Confluence will be able to read them in Gravitre: everyone in this workspace, or in the
+              department the source is given to. Pages limited in Confluence stay limited.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep as it is</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void (sharing && chooseReaders(sharing, false))}>Share with everyone</AlertDialogAction>
+            <AlertDialogAction onClick={() => void (sharing && chooseReaders(sharing, false))}>Share these pages</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

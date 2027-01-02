@@ -5,7 +5,7 @@
   "DEC-020"
  ],
  "recorded_at": "2026-12-31",
- "source": "4011fa5407674460a4d36124420c862a425f9d66",
+ "source": "78470c35820238d6f7a62aebb1b110c78be10950",
  "how": "Each module, route, database function and background loop is one of: * active: it ran in a synthetic journey. * unknown: something in the app or a client can reach it, or nothing names it but a path built at run time still could. * inactive: nothing in the app reaches it. Only tests or scripts do, or nobody. \"Inactive\" never means \"remove\": retirement needs an owner's decision, and what real traffic uses isn't known here.",
  "journeys": [
   {
