@@ -21,11 +21,14 @@ attributed to the Objective.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
 from app.core.asked_once import asked_once
+
+logger = logging.getLogger(__name__)
 
 NOT_FOUND = "objective_not_found"
 MEASUREMENT_UNAVAILABLE = "measurement_unavailable"
@@ -49,6 +52,11 @@ RESULT_STATES = {
 }
 
 _LIST_LIMIT = 10
+_MATCH_LIMIT = 100  # Of goals made from a briefing, when one is looked up by its name.
+BRIEFING_RULE = (
+    "countedFromBriefing.text is the whole result. Say it as it is: a count so far isn't a final one, 'couldn't be told' is not a no, "
+    "and a count doesn't say why it happened or that this goal caused it. Reading it starts and approves nothing."
+)
 
 
 class ObjectiveReadRefused(Exception):
@@ -180,6 +188,28 @@ def _readable_objectives(client: Any, org_id: str, environment_name: str) -> lis
     return listed
 
 
+def _listed_to_read(client: Any, org_id: str, environment_name: str, *, to_match: bool) -> dict[str, Any]:
+    """These goals, and those made from a business briefing, which have a count of their own and no plan that could be started.
+    Each kind has its own limit, so neither crowds out the other. ``listCut``: there may be more, so a name can't be told to be the only one."""
+    from app.services.briefing_goals import tied_goals
+
+    listed, limit, tied = _readable_objectives(client, org_id, environment_name), _MATCH_LIMIT if to_match else _LIST_LIMIT, None
+    have = {str(goal["objectiveId"]) for goal in listed}
+    try:
+        tied = tied_goals(client, org_id, limit)
+    except Exception as exc:  # noqa: BLE001 - the other goals can still be listed
+        logger.warning("briefing_goals_not_listed org_id=%s error_type=%s", org_id, type(exc).__name__)
+    return {"objectives": listed + [{"objectiveId": g["id"], "statement": g["objective"], "status": g["status"]} for g in tied or [] if str(g["id"]) not in have],
+            "listCut": len(listed) >= _LIST_LIMIT or tied is None or len(tied) >= limit}
+
+
+def _counted_from_briefing(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
+    from app.services.briefing_goals import told_goal
+
+    told = told_goal(client, org_id, objective_id)
+    return {**told, "truthRule": BRIEFING_RULE} if told else None
+
+
 def _latest_run(progress: dict[str, Any]) -> dict[str, Any]:
     """The newest run the Goals page links, so chat and Voice name the same one.
 
@@ -202,8 +232,9 @@ def assistant_objective_progress(
     conversation_id: str | None,
     turn_id: str | None,
     objective_id: str | None,
+    to_match: bool = False,
 ) -> dict[str, Any]:
-    """Read-only assistant tool body. Refusals come back as ``{"error", "refusal"}``."""
+    """Read-only assistant tool body. Refusals come back as ``{"error", "refusal"}``. ``to_match``: the list is to find one by name, not to show."""
     turn = str(turn_id or "").strip()
     scope = {
         "environment": environment_name,
@@ -219,11 +250,16 @@ def assistant_objective_progress(
         objective = str(objective_id or "").strip()
         with asked_once():  # As the Goal page reads it. Each use of this tool starts over.
             if not objective:
-                return {"objectives": _readable_objectives(client, org_id, environment_name), "scope": scope}
+                return {**_listed_to_read(client, org_id, environment_name, to_match=to_match), "scope": scope}
             if not _uuid(objective):
                 # Model-supplied text never reaches the query as an id.
                 raise ObjectiveReadRefused(NOT_FOUND)
-            progress = read_objective_progress(client, org_id, environment_name, objective)
+            try:
+                progress = read_objective_progress(client, org_id, environment_name, objective)
+            except ObjectiveReadRefused as refused:
+                if refused.code != NOT_FOUND or not (counted := _counted_from_briefing(client, org_id, objective)):
+                    raise
+                return {**counted, "scope": scope}
     except ObjectiveReadRefused as refused:
         return {"error": _REFUSALS[refused.code], "refusal": refused.code, "scope": scope}
     history = progress.get("planHistory") or []

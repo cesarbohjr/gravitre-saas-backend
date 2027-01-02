@@ -1217,9 +1217,11 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 code = ERROR_CODE_STEP_FAILED
                 message = "Step execution failed"
                 from app.services.run_stop_reason import step_stop
+                from app.services.tool_types import ToolConnectorNotConnectedError
                 from app.workflows.handlers import ToolStepFailedError
 
-                stop = step_stop(exc.reason_code) if isinstance(exc, ToolStepFailedError) else None
+                # A write's commit turns any later error into an uncertain outcome, so one that arrives as this was before anything was sent.
+                stop = step_stop(exc.reason_code if isinstance(exc, ToolStepFailedError) else exc.code if isinstance(exc, ToolConnectorNotConnectedError) else None)
                 if stop:
                     code, message = stop
                 elif isinstance(exc, ToolStepFailedError) and exc.reason_code:
