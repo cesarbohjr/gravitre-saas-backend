@@ -283,6 +283,11 @@ export function EnterpriseKnowledgeSync({ isAdmin }: { isAdmin: boolean }) {
                               <option value="everyone">Shared here, except limited pages</option>
                             </select>
                           ) : null}
+                          {isAdmin && source.readersOnly ? (
+                            <div className="text-muted-foreground" style={{ marginTop: 4, maxWidth: 260, fontSize: 11 }}>
+                              When Confluence doesn&rsquo;t say who can see a page, only owners and admins see it here.
+                            </div>
+                          ) : null}
                         </div>
                         <div className="gs-td">
                           <SetPill tone={meta.tone} dot live={running || source.status === "syncing"}>

@@ -60,7 +60,8 @@ function knowledgeCitations(result: unknown): Citation[] {
       continue
     }
     const title = String(record.title || "Source").trim() || "Source"
-    const sourceId = String(record.sourceId || "").trim()
+    // Answers saved before gave a pack's record an id of its own, which is no page here.
+    const sourceId = String(record.sourceId || "").trim().replace(/^pack-.*/, "")
     const url = String(record.url || "").trim()
     // A page's own address says more than where it was filed.
     const href = /^https?:\/\//.test(url) ? url : sourceId ? `/sources/${sourceId}` : ""

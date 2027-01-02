@@ -358,7 +358,7 @@ def ago(days):
     return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
 
-def test_an_approved_option_checked_at_its_source_changes_the_next_choice_and_an_unchecked_one_does_not():
+def test_results_checked_at_their_source_change_the_next_choice_and_unchecked_ones_do_not():
     before = look(uneven())
     chosen = one(before, "move_budget")
     assert before["first"] == "move_budget"

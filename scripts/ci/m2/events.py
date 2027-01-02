@@ -837,6 +837,8 @@ def from_notes(case: dict, person: dict, word: str, agent: str | None = None, sc
     assert answer.status_code == 200 and said, [answer.status_code, answer.text[:500]]  # No answer isn't the same as an answer that leaves something out.
     used = [s for e in events if isinstance(e.get("data"), dict) for s in (e["data"].get("contextSources") or {}).get("used", [])]
     ids = [p for s in used for p in s.get("passages", [])]
+    # Chat's default path sends no such record. Its sources are what its searches found.
+    ids += [r["passageId"] for e in events if e["type"] == "tool-output-available" and isinstance(e.get("output"), dict) for r in e["output"].get("results") or [] if isinstance(r, dict) and r.get("passageId")]
     return {"said": said, "texts": [[s["kind"], t, s.get("url")] for s in used for t in s.get("texts", [])], "passages": {p: opened(case, person, p) for p in dict.fromkeys(ids)}, "without_a_passage": [s for s in used if not s.get("passages") and not s.get("texts") and s["kind"] not in ("Memory", "Org memory")]}
 
 
