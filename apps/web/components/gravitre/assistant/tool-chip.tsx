@@ -15,6 +15,7 @@ import {
   Workflow,
   Play,
 } from "lucide-react"
+import { CitationName, citationsOf } from "@/components/gravitre/assistant/assistant-source-links"
 import { cn } from "@/lib/utils"
 import {
   asRecord,
@@ -99,9 +100,10 @@ function renderToolDetails(toolName: string, result: unknown) {
     }
     return (
       <ul className="space-y-1.5">
-        {(data.results as { title?: string; relevance?: number }[]).slice(0, 5).map((item, i) => (
+        {citationsOf([{ toolCallId: "", toolName, state: "result", result }]).map((found, i) => (
           <li key={i} className="text-foreground/90">
-            • {item.title || "Document"} — {Math.round((item.relevance || 0) * 100)}% match
+            • <CitationName citation={found} />
+            {found.background ? null : ` — ${Math.round((found.match || 0) * 100)}% match`}
           </li>
         ))}
       </ul>

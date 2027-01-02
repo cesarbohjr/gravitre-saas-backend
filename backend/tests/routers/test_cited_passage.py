@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.rag.hybrid_rerank import rrf_merge
 from app.services.adaptive_research_cascade import enrich_research_cascade, normalize_internet_results
 from app.services.assistant_tools import knowledge_base_output_from_retrieval
 from app.services.pack_aware_source_selection import normalize_entity_row
@@ -88,6 +89,9 @@ def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
     assert row["sourceId"] == "src" and "passageId" not in row
     row, = knowledge_base_output_from_retrieval([{"id": "memory:m1", "kind": "memory", "source": "agent_memory", "content": "x"}])["results"]
     assert row["kind"] == "memory" and not {"sourceId", "passageId"} & set(row)
+    merged = rrf_merge([{"id": "chunk", "document_id": "doc", "source": "Refunds", "content": "x"}], [{"id": "memory:m1", "kind": "memory", "source": "agent_memory", "content": "y"}], top_k=5)
+    document, memory = knowledge_base_output_from_retrieval(merged)["results"]
+    assert document["passageId"] == "chunk" and memory["kind"] == "memory" and not {"sourceId", "passageId"} & set(memory)
 
 
 def test_a_web_result_or_a_packs_record_found_with_the_documents_keeps_its_words_and_its_own_address():

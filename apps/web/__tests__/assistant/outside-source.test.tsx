@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { expect, it } from "vitest"
 import { ResearchCascadePanel } from "@/components/gravitre/assistant/research-cascade-panel"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
+import { ExplainabilityPanel } from "@/components/gravitre/assistant/explainability-panel"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -52,5 +53,31 @@ it("a source named in the Research panel opens, and one that can't isn't named",
   expect(host.querySelectorAll("li")).toHaveLength(2)
   expect(host.textContent).toContain("Agent memory · 1")
   await act(async () => host.querySelectorAll<HTMLButtonElement>("li button")[1].click())
+  expect([...document.querySelectorAll('[role="dialog"] blockquote')].at(-1)?.textContent).toBe("Prices rose 4%.")
+})
+
+it("every source named in Why this answer opens, and one the searches didn't find isn't named", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const result = { results: [
+    { title: "Handbook", passageId: "p1", snippet: "x", relevance: 0.9 },
+    { title: "Market report", snippet: "Prices rose 4%.", url: "https://a.test/1", kind: "internet", relevance: 0.8 },
+    { title: "agent_memory", kind: "memory" },
+  ] }
+  const explanation = {
+    summary: "Summary.",
+    evidence: [{ label: "Handbook", kind: "rag" }, { label: "Market report", kind: "rag" }, { label: "Lost plan", kind: "rag" }],
+    sources_used: [{ name: "Handbook", type: "rag" }, { name: "Lost plan", type: "rag" }, { name: null, type: "rag" }],
+  }
+  const invocation = { toolCallId: "1", toolName: "searchKnowledgeBase", state: "result", args: {}, result } as never
+  await act(async () => createRoot(host).render(<ExplainabilityPanel explanation={explanation} toolInvocations={[invocation]} />))
+  await act(async () => host.querySelector<HTMLButtonElement>("#why-this-answer")!.click())
+  await act(async () => [...host.querySelectorAll("button")].find((b) => b.id !== "why-this-answer" && b.getAttribute("aria-expanded") === "false")!.click())
+  const opens = [...host.querySelectorAll("li button")].map((b) => b.textContent)
+  expect(opens.filter((name) => name === "Handbook")).toHaveLength(3) // The search, the evidence, and what was weighed.
+  expect(opens.filter((name) => name === "Market report")).toHaveLength(2)
+  for (const name of ["Handbook", "Market report"]) expect(host.textContent!.split(name)).toHaveLength(opens.filter((o) => o === name).length + 1)
+  expect(host.textContent).toContain("90% match")
+  expect(host.textContent).not.toMatch(/Lost plan|agent_memory|\brag\b/)
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>("li button")].find((b) => b.textContent === "Market report")!.click())
   expect([...document.querySelectorAll('[role="dialog"] blockquote')].at(-1)?.textContent).toBe("Prices rose 4%.")
 })

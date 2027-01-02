@@ -1,6 +1,8 @@
 "use client"
 
 import { Database } from "@phosphor-icons/react"
+import { CitationName, type Citation } from "@/components/gravitre/assistant/assistant-source-links"
+import { kindLabel } from "@/components/gravitre/assistant/research-cascade-types"
 import { readString } from "@/lib/intelligence/helpers"
 import type { DecisionTransparencyEnvelope } from "@/lib/intelligence/visibility-types"
 
@@ -13,9 +15,12 @@ function freshnessWords(score: number): string {
 
 export function SourceIntelligencePanel({
   envelope,
+  found = [],
   className,
 }: {
   envelope?: DecisionTransparencyEnvelope | null
+  /** What this answer's searches found. Only these are named, because only these open. */
+  found?: Citation[]
   className?: string
 }) {
   const sources = envelope?.sources_used ?? envelope?.evidence_used ?? []
@@ -35,8 +40,10 @@ export function SourceIntelligencePanel({
       </div>
       <ul className="space-y-2">
         {sources.slice(0, 8).map((row, index) => {
-          const name = readString(row.name || row.label, "Source")
+          const name = readString(row.name || row.label, "")
           const type = readString(row.type || row.kind, "document")
+          const kind = type === "rag" ? "Document" : kindLabel(type)
+          const citation = found.find((c) => !c.background && c.title === name)
           const score = row.score ?? row.relevance
           const freshness = row.freshness_score
           return (
@@ -45,8 +52,8 @@ export function SourceIntelligencePanel({
               className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-foreground">{name}</span>
-                <span className="text-muted-foreground capitalize">{type}</span>
+                {citation ? <CitationName citation={citation} /> : <span className="font-medium text-foreground first-letter:uppercase">{kind}</span>}
+                {citation ? <span className="text-muted-foreground first-letter:uppercase">{kind}</span> : null}
               </div>
               <div className="mt-1 flex flex-wrap gap-3 text-muted-foreground">
                 {score != null && !Number.isNaN(Number(score)) ? (

@@ -23,7 +23,7 @@ function connectorNeedsAuth(result: unknown): boolean {
   })
 }
 
-type Citation = { title: string; href: string; snippet?: string; passage?: string; background?: boolean }
+export type Citation = { title: string; href: string; snippet?: string; passage?: string; background?: boolean; match?: number }
 
 /** Not something to open: what Gravitre already knew. Each kind is named once. */
 const BACKGROUND = new Set(["memory", "graph", "glossary"])
@@ -50,6 +50,7 @@ function knowledgeCitations(result: unknown): Citation[] {
       snippet?: string
       excerpt?: string
       kind?: string
+      relevance?: number
     }
     // Answers saved before rows said their kind have it in front of the id.
     const kind = record.kind ?? /^(memory|graph|glossary):/.exec(String(record.sourceId ?? ""))?.[1]
@@ -71,6 +72,7 @@ function knowledgeCitations(result: unknown): Citation[] {
       href,
       passage,
       snippet,
+      match: record.relevance,
     })
   }
   return citations
@@ -96,22 +98,32 @@ function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[]
 /** A web page or an app's record opens at what the answer read of it. One that came without any text only opens as a page. */
 const opensHere = (c: Citation) => Boolean(!c.background && c.snippet && !c.href.startsWith("/"))
 
+/** What the searches behind an answer found. */
+export function citationsOf(invocations: ToolInvocation[]): Citation[] {
+  return invocations.flatMap((i) => (i.state === "result" && ["searchKnowledgeBase", "searchWeb", "web_search"].includes(i.toolName) ? knowledgeCitations(i.result) : []))
+}
+
+/** A source's name, opening at what the answer read of it. What Gravitre already knew is named by its kind and opens nothing. */
+export function CitationName({ citation }: { citation: Citation }) {
+  return citation.passage ? (
+    <CitedPassage name={citation.title} passages={[citation.passage]} />
+  ) : opensHere(citation) ? (
+    <CitedPassage name={citation.title} texts={[citation.snippet!]} url={citation.href || undefined} />
+  ) : citation.background || !citation.href ? (
+    <span className="text-foreground">{citation.title}</span>
+  ) : (
+    <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
+      {citation.title}
+    </Link>
+  )
+}
+
 function CitationRows({ rows }: { rows: Citation[] }) {
   return (
     <ol className="list-decimal space-y-1 pl-4">
       {rows.map((citation, index) => (
         <li key={`${index}:${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
-          {citation.passage ? (
-            <CitedPassage name={citation.title} passages={[citation.passage]} />
-          ) : opensHere(citation) ? (
-            <CitedPassage name={citation.title} texts={[citation.snippet!]} url={citation.href || undefined} />
-          ) : citation.background ? (
-            <span className="text-foreground">{citation.title}</span>
-          ) : (
-            <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
-              {citation.title}
-            </Link>
-          )}
+          <CitationName citation={citation} />
           {citation.snippet ? (
             <span className="mt-0.5 block text-[11px] text-muted-foreground line-clamp-2">{citation.snippet}</span>
           ) : null}

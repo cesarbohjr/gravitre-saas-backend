@@ -79,6 +79,9 @@ def knowledge_base_output_from_retrieval(
         # Neither is a web result's or a pack's: what it said goes with it, whole, since nothing here can look it up again.
         of_document = bool(item.get("document_id"))
         kind = str(item.get("kind") or "")
+        before, colon, _ = str(item.get("id") or "").partition(":")
+        if not kind and colon and before in {"memory", "graph", "glossary"}:
+            kind = before  # Merged with the documents, a row keeps its id but not its kind.
         outside = kind in {"internet", "intelligence_pack"}
         own_id = not of_document and not outside and kind not in {"memory", "graph", "glossary"}
         source_id = str(item.get("source_id") or item.get("sourceId") or (item.get("id") if own_id else None) or "").strip()
@@ -100,7 +103,7 @@ def knowledge_base_output_from_retrieval(
             source_row["sourceId"] = source_id
         if kind:
             result_row["kind"] = source_row["kind"] = kind  # Says which rows are background, such as a memory.
-        passage = str(item.get("chunk_id") or (item.get("id") if of_document else None) or "").strip()
+        passage = "" if kind in {"memory", "graph", "glossary"} else str(item.get("chunk_id") or (item.get("id") if of_document else None) or "").strip()
         if passage:
             result_row["passageId"] = source_row["passageId"] = passage
         if url:

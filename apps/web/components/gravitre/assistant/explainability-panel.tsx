@@ -3,6 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { Info } from "lucide-react"
+import { CitationName, citationsOf } from "@/components/gravitre/assistant/assistant-source-links"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { DecisionTransparencyCard } from "@/components/intelligence/decision-transparency-card"
 import { OptimizationVisibilityPanel } from "@/components/intelligence/optimization-visibility-panel"
@@ -98,6 +99,9 @@ export function ExplainabilityPanel({
       : null
   const envelope = asTransparencyEnvelope(explanation, decisionTransparency)
   const tools = toolInvocations.filter((invocation) => invocation.state === "result")
+  // Evidence arrives as names only. One is shown when what it names was found by this answer's searches, so that it opens.
+  const found = citationsOf(tools)
+  const evidence = (explanation?.evidence ?? []).flatMap((row) => found.find((c) => !c.background && c.title === row.label) ?? [])
   const hasSources = Boolean(contextSources && (contextSources.used.length || contextSources.skipped.length))
   if (!summary && !envelope && tools.length === 0 && !hasSources) return null
 
@@ -130,10 +134,12 @@ export function ExplainabilityPanel({
             </div>
           ) : null}
           {explanation?.confidence_note ? <p>{explanation.confidence_note}</p> : null}
-          {explanation?.evidence?.length ? (
-            <ul className="space-y-1">
-              {explanation.evidence.slice(0, 6).map((row) => (
-                <li key={`${row.label}-${row.kind}`}>{row.label}</li>
+          {evidence.length ? (
+            <ul className="space-y-1" aria-label="Evidence">
+              {evidence.map((citation, index) => (
+                <li key={index}>
+                  <CitationName citation={citation} />
+                </li>
               ))}
             </ul>
           ) : null}
@@ -150,7 +156,7 @@ export function ExplainabilityPanel({
           {envelope ? (
             <div className="space-y-3 border-t border-border/60 pt-3">
               <DecisionTransparencyCard envelope={envelope} className="border-0 bg-transparent p-0 shadow-none" />
-              <SourceIntelligencePanel envelope={envelope} />
+              <SourceIntelligencePanel envelope={envelope} found={found} />
               <RetrievalSummaryPanel summary={envelope.retrieval_summary} />
               <OptimizationVisibilityPanel
                 signals={envelope.optimization_signals}
