@@ -74,7 +74,7 @@ class _Work:
                 records: list[dict[str, Any]] | None = None, urgency: int = 1, size: float | None = None,
                 basis: str = "observed", goal: dict[str, Any] | None = None, areas: list[str] | None = None,
                 sources: list[str] | None = None, part: bool = False, short: str | None = None, chart: dict[str, Any] | None = None,
-                noun: str = "record", order: str | None = None, names: bool = False) -> None:
+                noun: str = "record", many: str | None = None, order: str | None = None, names: bool = False) -> None:
         records = records or []
         self.findings.append({
             "id": f"{r.app}:{key}", "area": r.area, "areas": areas or [r.area], "kind": kind, "title": title, "detail": detail,
@@ -82,7 +82,7 @@ class _Work:
             "metrics": [m["id"] for m in metrics],
             "records": [{k: row.get(k) for k in ("id", "name", "value", "date", "when", "href") if row.get(k) is not None and (k != "href" or _safe_link(row[k]))}
                         for row in records[:MAX_RECORDS_SHOWN]],
-            "record_count": len(records), "records_label": count(len(records), noun), "records_order": order, "sources": sources or [r.label],
+            "record_count": len(records), "records_label": count(len(records), noun, many), "records_order": order, "sources": sources or [r.label],
             "confidence": "measured" if r.complete and not part else "partial",
         })
 
@@ -350,14 +350,22 @@ def _ads(w: _Work, r: Reading) -> None:
     def total(rows: list[dict[str, Any]], key: str) -> float:
         return round(sum(x.get(key) or 0 for x in rows), 2)
 
-    currency = next((x["currency"] for x in this if x.get("currency")), None)
-    spend = w.metric(r, "ad_spend", "Ad spend", total(this, "amount"), "money", "What the campaigns cost.", before=total(before, "amount") or None, currency=currency)
+    # One currency's money at a time, the one most was spent in. Clicks and conversions have none.
+    spent: Counter[str] = Counter()
+    for x in this or before:
+        spent[x.get("currency") or ""] += x.get("amount") or 0
+    currency = min(spent, key=lambda one: (-spent[one], one)) or None if spent else None
+    other = sorted(one for one in {x.get("currency") or "" for x in [*this, *before]} if one != (currency or ""))
+    if other:
+        this, before = ([x for x in rows if (x.get("currency") or "") == (currency or "")] for rows in (this, before))
+    spend = w.metric(r, "ad_spend", "Ad spend", total(this, "amount"), "money", "What the campaigns cost." + (f" Left out: what was spent in {_listed([o or 'no named currency' for o in other])}." if other else ""), before=total(before, "amount") or None, currency=currency)
+    by_money, (this, before) = this, _periods(r.rows or [], "day", w.now)
     clicks = w.metric(r, "clicks", "Clicks", total(this, "clicks"), "count", "Clicks on ads.", before=total(before, "clicks") or None, good="up", sample=int(max(total(this, "clicks"), total(before, "clicks"))))
     wins = w.metric(r, "conversions", "Conversions", total(this, "conversions"), "count", "Conversions as the ad platform counts them.", before=total(before, "conversions") or None,
                     good="up", sample=int(max(total(this, "conversions"), total(before, "conversions"))))
     by_campaign = []
-    for name in sorted({x["name"] for x in this if x.get("name")}):
-        mine = [x for x in this if x.get("name") == name]
+    for name in sorted({x["name"] for x in by_money if x.get("name")}):
+        mine = [x for x in by_money if x.get("name") == name]
         if total(mine, "amount") > 0 and total(mine, "conversions") == 0:
             by_campaign.append({"id": mine[0].get("id"), "name": name, "amount": total(mine, "amount"), "currency": currency})
     by_campaign.sort(key=lambda c: -c["amount"])
@@ -614,12 +622,51 @@ def _summary(findings: list[dict[str, Any]], coverage: dict[str, Any]) -> list[s
     return out
 
 
-def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None) -> dict[str, Any]:
+_CAMPAIGN_TITLES = {
+    "spend_without_sales": "{name} costs much more for each opportunity than your other campaigns",
+    "conversions_without_sales": "{name} looks fine in {ads}, but few of its clicks reach {crm}",
+    "recent_fall": "{name} converts far fewer of its clicks since last week",
+    "weaker_deals": "{name}'s deals look less likely to hold",
+    "partner_growth": "Opportunities that didn't come from ads are growing faster",
+}
+
+
+def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> None:
+    """What ``marketing_to_sales`` found, as findings like any other. A budget move is only a goal to approve, never done here."""
+    ads, crm = (next(r for r in readings if r.kind == kind) for kind in ("ads", "deals"))
+    spend = [m for m in w.metrics if m["id"] == f"{ads.app}:ad_spend"]
+    named = {c["id"]: c["name"] for c in compared["campaigns"]}
+    deals = {d["id"]: d for d in crm.rows or []}
+    move = next((o["moves"][0] for o in compared["options"] if o["kind"] == "move_budget"), None) if compared["first"] == "move_budget" else None
+    said = Counter(f["relationship"] for f in compared["findings"])
+    told = False
+    for f in compared["findings"]:
+        if f["relationship"] not in _CAMPAIGN_TITLES:
+            continue
+        mine = bool(move) and move["from"] == f["campaign"] and not told
+        told = told or mine
+        goal = compared["goal"]
+        name = named.get(f["campaign"]) or "A campaign"
+        w.finding(ads, f["relationship"] + (f":{f['campaign']}" if said[f["relationship"]] > 1 else ""), "opportunity" if f["relationship"] == "partner_growth" else "risk",
+                  _CAMPAIGN_TITLES[f["relationship"]].format(name=name, ads=ads.label, crm=crm.label), f["text"],
+                  (f"Moving {money(move['amount'], move['currency'])} of its budget to {named[move['to']]} keeps the total the same. You can also leave it, and nothing moves unless you approve it. " if mine and move else "")
+                  + "These things happened together. That doesn't show that one led to the other.",
+                  metrics=spend, records=_shown(sorted((deals[i] for i in f["records"] if i in deals), key=lambda d: -(d.get("amount") or 0)), value="amount", date="created"),
+                  urgency=2, basis=f["basis"], areas=f["areas"], sources=[ads.label, crm.label], noun="opportunity", many="opportunities", order="Largest first", size=None,
+                  short="campaigns that bring few sales" if f["relationship"] != "partner_growth" else "opportunities that don't come from ads",
+                  goal={"text": f"Get {goal['target']} opportunities in {goal['days']} days by moving {money(move['amount'], move['currency'])} from {name} to {named[move['to']]}", "metric": goal["metric"],
+                        "baseline": goal["baseline"], "target": goal["target"], "unit": goal["unit"], "days": goal["days"], "needs": [ads.label, crm.label]} if mine and move and goal else None)
+
+
+def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None, compared: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``compared`` is what ``marketing_to_sales`` made of the same readings, where there was an ads app and a CRM to compare."""
     work = _Work(now)
     for r in readings:
         if r.rows is not None:
             _BY_KIND[r.kind](work, r)
     _across(work, readings)
+    if compared and compared["state"] == "compared":
+        _campaigns(work, readings, compared)
     findings = sorted(work.findings, key=_rank)
     coverage = _coverage(readings, not_supported or [])
     whole = bool(readings) and all(r.rows is not None and r.whole for r in readings) and not not_supported
@@ -629,7 +676,9 @@ def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] |
         "metrics": work.metrics, "findings": findings, "recommendations": _recommend(findings),
         "no_action": "You can leave all of this as it is. Nothing is changed unless you start it.",
         "limits": ["Figures come from your apps' own records. Gravitre hasn't corrected them.",
-                   "Things that happen together are shown together. That doesn't mean one caused the other."],
+                   "Things that happen together are shown together. That doesn't mean one caused the other.",
+                   *([compared["text"][0]] if compared and compared["state"] != "compared" else [])],
+        **({"marketing_to_sales": {**compared, "apps": sorted({r.app for r in readings if r.kind in ("ads", "deals")})}} if compared else {}),
     }
 
 
@@ -656,5 +705,8 @@ def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[
     coverage = {**briefing["coverage"], "areas": areas}
     notices = [*([f"{_listed(removed)} {'has' if len(removed) == 1 else 'have'} been removed since, so {'its' if len(removed) == 1 else 'their'} records aren't shown."] if removed else []),
                *(["Customer messages aren't shown, because an app they may have come from has been removed."] if mixed else [])]
+    block = briefing.get("marketing_to_sales")
+    if block and set(block["apps"]) & set(gone):
+        briefing = {k: v for k, v in briefing.items() if k != "marketing_to_sales"} | {"limits": [x for x in briefing["limits"] if x not in block["text"]]}
     return {**briefing, "metrics": metrics, "findings": findings, "coverage": coverage, "recommendations": [x for x in briefing["recommendations"] if x["finding_id"] in shown],
             "summary": [*_summary(findings, coverage), *notices], "removed": notices}

@@ -44,7 +44,7 @@ class Source:
     old_open_known: bool = True
     note: str | None = None
     total: Callable[[Any], Any] = lambda _: None  # How many the app says there are, when it says.
-    plain: Callable[[datetime], dict[str, Any]] | None = None  # What to ask for when the app has no such field.
+    plain: tuple[Callable[[datetime], dict[str, Any]], ...] = ()  # What to ask for, in turn, when the app has no such field.
 
 
 def _since(now: datetime) -> str:
@@ -61,6 +61,18 @@ def _currency(value: Any) -> str | None:
     return str(value).strip().upper() or None if value else None
 
 
+# Where HubSpot says a deal first came from. Direct visits and imports don't tell, so they have no campaign.
+_UNPAID = {"REFERRALS": "Referrals", "ORGANIC_SEARCH": "Organic search", "SOCIAL_MEDIA": "Organic social", "EMAIL_MARKETING": "Email", "AI_REFERRALS": "AI referrals"}
+
+
+def _hubspot_campaign(p: dict[str, Any]) -> dict[str, Any]:
+    """The campaign HubSpot itself recorded. ``paid`` keeps an ad campaign apart from free sources when no ads app here lists it."""
+    source = str(p.get("hs_analytics_source") or "").upper()
+    if source in ("PAID_SEARCH", "PAID_SOCIAL"):
+        return {"campaign": p.get("hs_analytics_source_data_1" if source == "PAID_SEARCH" else "hs_analytics_source_data_2") or None, "paid": True}
+    return {"campaign": _UNPAID.get(source), "paid": False}
+
+
 def _hubspot(d: dict[str, Any]) -> dict[str, Any] | None:
     p = d.get("properties") or {}
     shut, won = (str(p.get(k) or "").lower() for k in ("hs_is_closed", "hs_is_closed_won"))
@@ -68,16 +80,18 @@ def _hubspot(d: dict[str, Any]) -> dict[str, Any] | None:
         return None
     close = moment(p.get("closedate"))
     return {"id": str(d.get("id")), "name": p.get("dealname"), "amount": number(p.get("amount")), "currency": _currency(p.get("deal_currency_code")) or "",
-            "state": "open" if shut == "false" else "won" if won == "true" else "lost", "due": close, "closed": close if shut == "true" else None}
+            "state": "open" if shut == "false" else "won" if won == "true" else "lost", "due": close, "closed": close if shut == "true" else None,
+            "created": moment(p.get("createdate")), **_hubspot_campaign(p)}
 
 
 def _salesforce(d: dict[str, Any]) -> dict[str, Any] | None:
-    close, shut = moment(d.get("CloseDate")), d.get("IsClosed")
+    close, shut, campaign = moment(d.get("CloseDate")), d.get("IsClosed"), d.get("Campaign") or {}
     if not isinstance(shut, bool):
         return None
     return {"id": d.get("Id"), "name": d.get("Name"), "amount": number(d.get("Amount")), "currency": _currency(d.get("CurrencyIsoCode")) or "",
             "customer": (d.get("Account") or {}).get("Name"), "state": "open" if not shut else "won" if d.get("IsWon") is True else "lost",
-            "due": close, "closed": close if shut else None}
+            "due": close, "closed": close if shut else None, "created": moment(d.get("CreatedDate")),
+            "campaign": campaign.get("Name"), "paid": campaign.get("Type") in {"Advertisement", "Banner Ads"}}
 
 
 def _pipedrive(d: dict[str, Any]) -> dict[str, Any] | None:
@@ -85,7 +99,7 @@ def _pipedrive(d: dict[str, Any]) -> dict[str, Any] | None:
     if state not in {"open", "won", "lost"}:
         return NOT_COUNTED if state == "deleted" else None
     return {"id": str(d.get("id")), "name": d.get("title"), "amount": number(d.get("value")), "currency": _currency(d.get("currency")) or "",
-            "customer": d.get("org_name"), "state": state, "due": moment(d.get("expected_close_date")),
+            "customer": d.get("org_name"), "state": state, "due": moment(d.get("expected_close_date")), "created": moment(d.get("add_time")), "campaign": None, "paid": False,
             "closed": moment(d.get("won_time") or d.get("lost_time") or d.get("close_time"))}
 
 
@@ -144,7 +158,7 @@ def _google_ads(x: dict[str, Any]) -> dict[str, Any] | None:
     micros = number(x.get("cost_micros"))
     if not moment(x.get("date")):
         return None
-    return {"id": x.get("campaign_id"), "name": x.get("campaign_name"), "day": moment(x.get("date")), "amount": None if micros is None else micros / 1_000_000,
+    return {"id": None if x.get("campaign_id") is None else str(x["campaign_id"]), "name": x.get("campaign_name"), "day": moment(x.get("date")), "amount": None if micros is None else micros / 1_000_000,
             "currency": _currency(x.get("currency_code")) or "", "clicks": number(x.get("clicks")), "conversions": number(x.get("conversions"))}
 
 
@@ -211,21 +225,24 @@ def _jira_page(d: Any, _: dict[str, Any]) -> Page:
     return rows, {"next_page_token": token} if token else None, rows is not None and not token and got.get("isLast") is not False
 
 
-def _salesforce_query(now: datetime, *, currency: str = "") -> dict[str, Any]:
-    return {"soql": f"SELECT Id, Name, Amount, CloseDate, IsClosed, IsWon, Account.Name{currency} FROM Opportunity "
-                    f"WHERE IsClosed = false OR CloseDate >= {_since(now)} LIMIT {MAX_ROWS}"}
+def _salesforce_query(now: datetime, *, more: str = "") -> dict[str, Any]:
+    return {"soql": f"SELECT Id, Name, Amount, CloseDate, CreatedDate, IsClosed, IsWon, Account.Name{more} FROM Opportunity "
+                    f"WHERE IsClosed = false OR CloseDate >= {_since(now)} OR CreatedDate >= {_since(now)}T00:00:00Z LIMIT {MAX_ROWS}"}
 
 
 SOURCES = (
     Source("hubspot", "HubSpot", "sales", "deals", "hubspot.deals.search",
-           lambda now: {"max_records": 100, "properties": ["dealname", "amount", "deal_currency_code", "closedate", "hs_is_closed", "hs_is_closed_won"],
+           lambda now: {"max_records": 100, "properties": ["dealname", "amount", "deal_currency_code", "closedate", "hs_is_closed", "hs_is_closed_won", "createdate",
+                                                              "hs_analytics_source", "hs_analytics_source_data_1", "hs_analytics_source_data_2"],
                         "filter_groups": [{"filters": [{"propertyName": "hs_is_closed", "operator": "EQ", "value": "false"}]},
-                                          {"filters": [{"propertyName": "closedate", "operator": "GTE", "value": str(int((now - timedelta(days=2 * WINDOW_DAYS)).timestamp() * 1000))}]}]},
+                                          *({"filters": [{"propertyName": name, "operator": "GTE", "value": str(int((now - timedelta(days=2 * WINDOW_DAYS)).timestamp() * 1000))}]}
+                                            for name in ("closedate", "createdate"))]},
            _hubspot_page, _hubspot, total=lambda d: d.get("total")),
     Source("salesforce", "Salesforce", "sales", "deals", "salesforce.query",
-           lambda now: _salesforce_query(now, currency=", CurrencyIsoCode"),
+           lambda now: _salesforce_query(now, more=", CurrencyIsoCode, Campaign.Name, Campaign.Type"),
            lambda d, _: _full(_rows(d, "results", "records"), MAX_ROWS) if (d.get("results") or {}).get("done") is True else (_rows(d, "results", "records"), None, False),
-           _salesforce, plain=_salesforce_query),  # An account with one currency has no such field.
+           _salesforce, plain=(  # An account with one currency has no such field, and campaigns may be hidden from whoever connected it.
+               lambda now: _salesforce_query(now, more=", Campaign.Name, Campaign.Type"), lambda now: _salesforce_query(now, more=", CurrencyIsoCode"), _salesforce_query)),
     Source("pipedrive", "Pipedrive", "sales", "deals", "pipedrive.deals.list", lambda _: {"limit": 100}, _pipedrive_page, _pipedrive),
     Source("stripe", "Stripe", "finance", "invoices", "stripe.invoices.list", lambda _: {"limit": 100}, _stripe_page, _stripe, newest_first=True),
     Source("quickbooks", "QuickBooks", "finance", "invoices", "quickbooks.invoices.list", lambda _: {"limit": MAX_ROWS}, _quickbooks_page, _quickbooks),
@@ -254,14 +271,14 @@ def _read(source: Source, invoke: Callable[[str, dict[str, Any]], Any], now: dat
         made.reason = "There wasn't time to read it."
         return made
     try:
-        said = 0
+        said, plainer = 0, list(source.plain)
         for _ in range(MAX_PAGES):
             result = invoke(source.action, params)
-            if not result.success and "INVALID_FIELD" in str(result.error_message) and source.plain:
+            while not result.success and "INVALID_FIELD" in str(result.error_message) and plainer:
                 if late():
                     made.reason = "There wasn't time to read it."
                     return made
-                params = source.plain(now)
+                params = plainer.pop(0)(now)
                 result = invoke(source.action, params)
             if not result.success:
                 made.reason = SIGN_IN if "auth" in str(result.error_code or "").lower() else "It didn't answer."

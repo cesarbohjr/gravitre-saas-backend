@@ -100,6 +100,12 @@ RUN_SUCCESS_EVENTS = frozenset({"workflow_executed", "connector_action_executed"
 RUN_FAILURE_EVENTS = frozenset({"workflow_failed", "connector_action_failed"})
 
 
+def _proven(row: dict[str, Any]) -> bool:
+    """A Play's result checked at its source, as ``learn_from_run_outcome`` records it, and not withdrawn since."""
+    told = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    return row.get("task_type") == "play_business_result" and bool(told.get("source_play_result_id")) and not told.get("withdrawn_at")
+
+
 def success_rate(rows: list[dict[str, Any]], *, of_runs: bool = False) -> tuple[float, int]:
     """The share that went well, and how many rows say how it went.
 
@@ -477,8 +483,12 @@ class OutcomeLearningService:
         entity_type: str,
         entity_id: str,
         since_days: int = 30,
+        *,
+        proven_only: bool = False,
     ) -> dict[str, Any]:
         rows = await self._fetch_events(org_id, entity_type=entity_type, entity_id=entity_id, since_days=since_days)
+        if proven_only:
+            rows = [row for row in rows if _proven(row)]
         score, told = success_rate(rows, of_runs=entity_type in ("agent", "workflow"))
         if told < MIN_OUTCOMES:
             return {

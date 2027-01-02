@@ -49,8 +49,8 @@ export type BusinessFinding = {
   confidence?: "measured" | "partial"
   /** The detail lists customers by name. */
   names?: boolean
-  /** The records themselves show it. Nothing is inferred yet. */
-  basis: "observed"
+  /** Whether the records themselves show it, or comparing them suggests it. */
+  basis: "observed" | "inferred"
 }
 export type BusinessRecommendation = {
   id: string
@@ -234,7 +234,7 @@ function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story
     chart: f.chart ?? null,
     figures: metrics.map((m) => ({ id: m.id, label: `${m.label}, ${m.source}`, value: amount(m.value, m.unit, m.currency), change: change(m) ?? m.period, meaning: m.meaning })),
     records: f.records.map((r) => ({ ...r, date: r.date ? [r.when, day(r.date, now)].filter(Boolean).join(" ") : undefined })),
-    basis: f.basis !== "observed" ? "" : metrics.some((m) => m.unit === "score") ? "Observed in your customers’ messages, scored by Gravitre" : "Observed in your records",
+    basis: f.basis === "inferred" ? "Inferred by comparing your records" : f.basis !== "observed" ? "" : metrics.some((m) => m.unit === "score") ? "Observed in your customers’ messages, scored by Gravitre" : "Observed in your records",
     names: Boolean(f.names) || f.detail.includes("“"),
     recordsLabel: f.records_label ?? `${f.record_count} ${f.record_count === 1 ? "record" : "records"}`,
     recordsShown: f.record_count > f.records.length ? `The first ${f.records.length} of ${f.record_count.toLocaleString("en-US")} are listed.` : null,

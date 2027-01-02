@@ -6,6 +6,7 @@ business briefing (``business_assessment``). What couldn't be read is named. Not
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 import os
 from time import monotonic
@@ -13,10 +14,13 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.services.recommendation_heuristics_service import (
     build_heuristic_recommendations, load_connected_connectors, load_installed_packs, load_usage_by_connector,
 )
 from app.workflows.repository import get_supabase_client
+
+logger = get_logger(__name__)
 
 MAX_SWEEPS_PER_TICK = 5
 MAX_RECOMMENDATIONS = 20
@@ -135,7 +139,34 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
         raise RuntimeError("connected apps could not be read")
     now = datetime.now(timezone.utc)
     readings, not_supported = read_business(client, org_id, connected, settings, now=now, on_read=on_read, started=started)
-    return assess(readings, now=now, not_supported=not_supported)
+    return assess(readings, now=now, not_supported=not_supported, compared=_campaigns_and_sales(client, settings, org_id, readings, now))
+
+
+def _campaigns_and_sales(client: Any, settings: Settings, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
+    """Ads and CRM records read together, where the workspace has both. It failing must not cost the rest of the briefing."""
+    from app.ml.bound_training_data import collect_bound_records
+    from app.ml.training_consent import training_is_approved
+    from app.services.marketing_to_sales import LOSS, investigate_marketing_to_sales, stopped
+    from app.services.recommendation_quality_engine import RecommendationQualityEngine
+
+    if {"ads", "deals"} - {r.kind for r in readings}:
+        return None
+
+    async def compare() -> dict[str, Any]:
+        approved, closed = await training_is_approved(org_id, LOSS, settings), []
+        for row in collect_bound_records(org_id, LOSS, settings) if approved else []:
+            told = json.loads(row["input"])
+            closed.append({**{k: told.get(k) for k in ("entity_id", "observed_at", "outcome_observed_at")}, "features": told.get("features") or {},
+                           "lost": int(row["expected_output"]), "label_source": "human_reviewed"})
+        # No app or setting here says what spend was approved, or keeps weekly revenue for long enough, so neither is made up.
+        return await investigate_marketing_to_sales(readings, now=now, org_id=org_id, approved_spend=None, deal_history=closed, training_approved=approved,
+                                                    revenue_history=[], ranker=RecommendationQualityEngine(settings))
+
+    try:
+        return asyncio.run(compare())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("campaign comparison failed error=%s", type(exc).__name__)
+        return stopped("Your campaigns and sales records couldn't be compared this time.")
 
 
 def _settle_completed_sweep(client: Any, org_id: str, sweep_id: str) -> None:

@@ -6483,8 +6483,8 @@ Code review 269 held this on a permission check that could not fail, on release 
 |---|---|---|---|
 | `252b7a0f` | 53256638287 | Chrome, Linux, Windows, both Macs | Android and iPhone: the app icon had no transparency channel, which the phone tools refuse. Same picture, channel added |
 | `7be6ddc6` | 53258028684 | The same five, and the iPhone simulator app with every icon checked to be Gravitre's | Android: all its code compiled, then our two Android plugins named Android version 34 where a library needs 36. They now name 37, as the app does |
+| `6fee8ad2` | 53259710569 | **All seven, Android included, and the list with their checksums** | None |
 
-The Android package and the list with all checksums come from the next run.
 
 Status: PREPARED. Signing, store submission, real installation and device checks are separate and NOT RUN.
 
@@ -6500,3 +6500,17 @@ NOT SCORED YET. For K3, "results follow each source's own permissions". Code rev
 - **Tests.** `test_confluence_view_limits.py` (groups, limits on top of each other, someone taken off, refusals, the setting, reads there and then); `test_document_readers_by_name_pg.py` on real PostgreSQL (named, left the workspace, another workspace, unconfirmed address); and the events journey's step for limited pages, run by itself on the default Chat path with two people: the member gets the page once named, loses it once taken off, and can't open what an earlier answer cited.
 - **Needed at release.** The migration before the backend. The Atlassian app given `read:confluence-groups`, `read:confluence-user` and `read:confluence-content.permission`, then `CONFLUENCE_READER_SCOPES_ENABLED` on, then each Confluence connection connected again. Until then limited pages stay with owners and admins. The shapes of Confluence's answers for groups, people, space permissions and the check come from its published interface and were not seen live: check them against a real site first.
 - **Not covered.** Other apps' own permissions: Notion, HubSpot and Zendesk documents are shared with the workspace or given to a department here. Limits that name more people than Confluence puts in one answer leave the rest out.
+
+**Checks on `6fee8ad2` (tree `488aa8b6`).** Packages, static, startup and Voice recovery passed. The complete backend run 53259710653 failed on one test that still expected source names in the answer's summary sentence, as on `a14bbff6` (53257387469). The sentence had changed with review in `41122fbb`, and this second test for it was missed. Code review 278 accepted the corrected test, `d2d640ac` (tree `421d18ed`), pushed alone without checks; the next complete run has to show it. The whole events journey, run locally with the stand-in apps, passed on `6fee8ad2` with no failure. An earlier local run stopped at a sign-in page that the development server was still compiling.
+
+### First Nexus test: marketing to sales
+
+**Marks set before scoring.** An AI evidence reviewer who didn't build this set 36 criteria on January 2: `docs/delivery/nexus-marketing-to-sales-criteria.md`, sha256 `f8a936a9ba59a1820c7ff8f502e77ab9ad7ee0307bc9ee9ba8ecb244293b1000`. Their scorer is `cb9c13ef990b6ebd7c2c1e7ee2b3a59a3d82815543ccd2d04ece86210bffe68e`, and their 651 hidden cases are `cb12c9973b2591861a9118ed83512e3a53fa4279f9a490c1e8390c6f1f3c0959` (each file's name and hash, in name order). The builder saw three open examples and made businesses of their own to build against. The hidden files are on the same machine, so that they weren't opened rests on trust. Building began from the draft of the same criteria shortly before the final copy was handed over, and before any scoring.
+
+**What was built.** `marketing_to_sales.py`, used by Analyze my business where an ads app and a CRM are connected. One fixed rule ties opportunities to the campaign the CRM recorded. Then three existing models and the ranker are asked, each made fresh for the workspace, and each is recorded as used, with whether it changed the choice, or left out and why. The choice is to move part of a campaign's budget within present spend, to work with sources that cost nothing, or to change nothing. It shows as an ordinary finding with its records and a goal to approve. Nothing is moved.
+
+**What the builder's own cases showed (two sets of 230, not the scored ones).** Reading both apps together beat either plain rule. The detector and the loss model each helped against having nothing. Neither was better than a plain rule of a few lines. The revenue forecaster is the average of the last 14 points, and has no say.
+
+**Limits on the real path today.** No CRM read here has a date sales accepted a deal, so it says "created". No app or setting says what spend was approved, so a move never goes above present spend, and the page says the approved amount isn't known. The loss model needs an engagement score that no connected CRM read gives, so it is always left out there. Pipedrive deals come without a campaign. Weekly revenue isn't read for long enough to project. Learning from past results stays off.
+
+Status: BUILT, NOT SCORED.
