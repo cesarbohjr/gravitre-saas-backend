@@ -1319,6 +1319,7 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
                 properties=params.get("properties")
                 or ["dealname", "dealstage", "amount", "closedate", "pipeline", "createdate", "deal_currency_code"],
                 max_records=max_records,
+                **({"after": str(params["after"])} if params.get("after") else {}),
             )
         except HubSpotAPIError as exc:
             raise _handle_hubspot_error(exc) from exc
@@ -1328,6 +1329,7 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
             "total": page.get("total"),
             "pages": page.get("pages"),
             "truncated": bool(page.get("truncated")),
+            **({"after": page["after"]} if page.get("after") else {}),
             "coverage": {
                 "returned": len(results),
                 "total_reported": page.get("total"),

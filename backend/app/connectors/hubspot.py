@@ -994,18 +994,19 @@ def search_crm_objects_all(
     sorts: list[dict[str, Any]] | None = None,
     max_records: int = 2000,
     page_size: int = 100,
+    after: str | None = None,
 ) -> dict[str, Any]:
     """Follow the ``paging.next.after`` cursor until exhausted or ``max_records`` is reached.
 
     Returns ``{"results": [...], "total": int|None, "pages": int, "truncated": bool}``.
-    ``truncated`` is True only when more rows exist beyond ``max_records``.
+    ``truncated`` is True only when more rows exist beyond ``max_records``; ``after`` then says where they begin.
     """
     cap = max(int(max_records), 1)
     results: list[dict[str, Any]] = []
     total: int | None = None
-    after: str | None = None
     pages = 0
     truncated = False
+    following: dict[str, str] = {}
     while True:
         page = search_crm_objects_page(
             access_token,
@@ -1026,13 +1027,13 @@ def search_crm_objects_all(
         if not nxt:
             break
         if len(results) >= cap:
-            truncated = True
+            truncated, following = True, {"after": str(nxt)}
             break
         after = str(nxt)
     if len(results) > cap:
         results = results[:cap]
-        truncated = True
-    return {"results": results, "total": total, "pages": pages, "truncated": truncated}
+        truncated, following = True, {}  # The cursor is past some that were dropped.
+    return {"results": results, "total": total, "pages": pages, "truncated": truncated, **following}
 
 
 def batch_read_deals(
