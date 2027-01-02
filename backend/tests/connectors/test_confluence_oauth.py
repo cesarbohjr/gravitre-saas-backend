@@ -45,3 +45,10 @@ def test_pick_confluence_cloud_site_prefers_confluence_scope():
     picked = pick_confluence_cloud_site(sites)
     assert picked is not None
     assert picked["id"] == "b"
+
+
+def test_reading_who_may_view_a_page_is_asked_for_only_when_switched_on():
+    from urllib.parse import parse_qs, urlparse
+
+    asked = [set(parse_qs(urlparse(confluence_authorize_url("cid", "https://x.example/cb", "s", readers=on)).query)["scope"][0].split()) for on in (False, True)]
+    assert asked[1] - asked[0] == {"read:confluence-groups", "read:confluence-user", "read:confluence-content.permission"} and asked[0] < asked[1]

@@ -156,6 +156,7 @@ async def get_source_route(
     source = get_source(client, org_id, str(source_id), environment_name=environment_name)
     if not source:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    source.pop("readers", None)  # Who may view limited pages isn't for everyone here to know.
     return source
 
 

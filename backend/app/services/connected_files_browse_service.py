@@ -133,7 +133,7 @@ def browse_connected_files(
     if vendor_key == "notion":
         return _browse_notion(ctx, cid, search=query_filter, limit=limit)
     if vendor_key == "confluence":
-        return _browse_confluence(ctx, cid, search=query_filter, limit=limit)
+        return _browse_confluence(ctx, conn, search=query_filter, limit=limit)
     raise ValueError(f"Browse not implemented for {vendor_key}")
 
 
@@ -349,11 +349,14 @@ def _browse_notion(
 
 def _browse_confluence(
     ctx: ToolContext,
-    connector_id: str,
+    connector: dict[str, Any],
     *,
     search: str,
     limit: int,
 ) -> dict[str, Any]:
+    from app.services.confluence_readers import live_readers
+
+    connector_id = str(connector["id"])
     enforce_rate_limit(ctx.client, ctx.org_id, "confluence", "confluence", connector_id)
     token, cloud_id, err = ensure_confluence_session(
         ctx.client, ctx.org_id, connector_id, ctx.settings, environment_name=ctx.environment_name
@@ -389,6 +392,7 @@ def _browse_confluence(
     except ConfluenceAPIError as exc:
         raise ValueError(str(exc)) from exc
     hits = confluence_search_hits(raw)
+    may_read = live_readers(ctx, connector, token, cloud_id)
     entries = [
         _browse_entry(
             vendor="confluence",
@@ -402,7 +406,7 @@ def _browse_confluence(
             path=hit.get("path"),
         )
         for hit in hits
-        if hit.get("file_id")
+        if hit.get("file_id") and may_read(hit["file_id"])
     ]
     return {
         "vendor": "confluence",

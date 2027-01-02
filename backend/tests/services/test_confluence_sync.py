@@ -42,7 +42,7 @@ def test_run_confluence_sync_queues_jobs():
 
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.contains.return_value.is_.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
 
-    with patch("app.connectors.confluence.only_some_may_view", return_value=False), patch(
+    with patch("app.connectors.confluence.who_may_view", return_value=None), patch(
         "app.services.confluence_sync_service.ensure_confluence_session",
         return_value=("token", "cloud-1", None),
     ):

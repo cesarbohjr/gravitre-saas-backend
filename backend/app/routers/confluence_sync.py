@@ -32,6 +32,8 @@ class ConfluenceSyncTarget(BaseModel):
 class ConfluenceSyncUpdate(BaseModel):
     targets: list[ConfluenceSyncTarget] | None = None
     department_id: str | None = Field(default=None, alias="departmentId")
+    # Every page only for the people here who can see it in Confluence, not just those limited there.
+    readers_only: bool | None = Field(default=None, alias="readersOnly")
 
     model_config = {"populate_by_name": True}
 
@@ -93,6 +95,7 @@ def update_confluence_sync(
         connector_id,
         targets=targets,
         department_id=body.department_id,
+        readers_only=body.readers_only,
     )
     return {"connector_id": connector_id, **saved}
 

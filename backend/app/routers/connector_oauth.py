@@ -640,7 +640,7 @@ def start_oauth(
     elif vendor == "confluence":
         redirect_uri = confluence_redirect_uri(settings)
         client_id, _secret = confluence_credentials(settings, environment_name)
-        auth_url = confluence_authorize_url(client_id, redirect_uri, state)
+        auth_url = confluence_authorize_url(client_id, redirect_uri, state, readers=settings.confluence_reader_scopes_enabled is True)
     elif vendor == "pagerduty":
         redirect_uri = pagerduty_redirect_uri(settings)
         client_id, _secret = pagerduty_credentials(settings, environment_name)

@@ -948,6 +948,13 @@ def limited_there(case: dict, result: dict, env: dict) -> None:
     everything, two, one = list(words), ["amber", "cobalt"], ["cobalt"]
     j.check("a_page_limited_in_the_app_is_kept_from_a_member_and_not_from_the_owner", gets("first", "member") == (two, two) and gets("first", "owner") == (everything, everything), seen)
     passage = next(p for p, (_, text) in seen["first"]["member"]["chat"]["amber"]["passages"].items() if text and words["amber"] in text)
+    # Named there, by the address they sign in with here, and then taken off again.
+    seen["named"] = after(people={"someone": "", "them": other["email"]})
+    j.check("someone_who_may_view_it_there_gets_it_here", gets("named", "member") == (everything, everything) and gets("named", "owner") == (everything, everything), seen["named"])
+    theirs = next(p for p, (_, text) in seen["named"]["member"]["chat"]["indigo"]["passages"].items() if text and words["indigo"] in text)
+    seen["taken_off"] = after(people={"someone": ""})
+    j.check("once_taken_off_there_they_no_longer_get_it_here_nor_open_what_an_earlier_answer_cited",
+            gets("taken_off", "member") == (two, two) and gets("taken_off", "owner") == (everything, everything) and opened(case, other, theirs) == [404, None], seen["taken_off"])
     seen["limited"] = after(limited=["f1", "1"])
     j.check("once_it_is_limited_there_the_same_question_no_longer_answers_a_member_from_it", gets("limited", "member") == (one, one) and gets("limited", "owner") == (everything, everything)
             and opened(case, other, passage) == [404, None], seen["limited"])

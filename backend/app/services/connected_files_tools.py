@@ -21,6 +21,7 @@ from app.connectors.notion_oauth import ensure_notion_session
 from app.connectors.rate_limit import enforce_rate_limit
 from app.connectors.repository import get_connector, get_connector_by_type
 from app.connectors.slack import download_file as slack_download_file, get_file_info, list_files as slack_list_files
+from app.services.confluence_readers import NOT_THEIRS, live_readers
 from app.services.connected_files_service import (
     ConnectedFileError,
     build_file_citation_fields,
@@ -111,7 +112,8 @@ def _notion_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str]
     return cid, token
 
 
-def _confluence_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str, str]:
+def _confluence_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str, str, Any]:
+    """The last one says whether the person asking may read a page."""
     conn = _connector_by_type(ctx, "confluence", params)
     cid = str(conn["id"])
     enforce_rate_limit(ctx.client, ctx.org_id, "confluence", "confluence", cid)
@@ -120,7 +122,7 @@ def _confluence_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, 
     )
     if not token or not cloud_id:
         raise ToolAuthExpiredError(err or "Confluence OAuth not connected")
-    return cid, token, cloud_id
+    return cid, token, cloud_id, live_readers(ctx, conn, token, cloud_id)
 
 
 def _content_payload(
@@ -502,7 +504,7 @@ def _exec_notion_get_file_content(ctx: ToolContext, params: dict[str, Any]) -> N
 
 
 def _exec_confluence_search_files(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-    cid, token, cloud_id = _confluence_session(ctx, params)
+    cid, token, cloud_id, may_read = _confluence_session(ctx, params)
     query = params.get("query") or params.get("q")
     if not query:
         raise ToolValidationError("confluence.search_files requires query")
@@ -510,7 +512,7 @@ def _exec_confluence_search_files(ctx: ToolContext, params: dict[str, Any]) -> N
 
     try:
         raw = search_pages(token, cloud_id, query=str(query))
-        hits = confluence_search_hits(raw)
+        hits = [hit for hit in confluence_search_hits(raw) if may_read(hit["file_id"])]
     except ConfluenceAPIError as exc:
         raise _handle_vendor_error(exc) from exc
     return NormalizedResult(
@@ -522,13 +524,15 @@ def _exec_confluence_search_files(ctx: ToolContext, params: dict[str, Any]) -> N
 
 
 def _exec_confluence_get_file_metadata(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-    cid, token, cloud_id = _confluence_session(ctx, params)
+    cid, token, cloud_id, may_read = _confluence_session(ctx, params)
     file_id = params.get("file_id") or params.get("page_id")
     if not file_id:
         raise ToolValidationError("confluence.get_file_metadata requires file_id")
     from app.connectors.confluence import get_page
 
     try:
+        if not may_read(file_id):
+            raise ToolValidationError(NOT_THEIRS)
         raw = get_page(token, cloud_id, str(file_id))
     except ConfluenceAPIError as exc:
         raise _handle_vendor_error(exc) from exc
@@ -552,11 +556,13 @@ def _exec_confluence_get_file_metadata(ctx: ToolContext, params: dict[str, Any])
 
 
 def _exec_confluence_get_file_content(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-    cid, token, cloud_id = _confluence_session(ctx, params)
+    cid, token, cloud_id, may_read = _confluence_session(ctx, params)
     file_id = params.get("file_id") or params.get("page_id")
     if not file_id:
         raise ToolValidationError("confluence.get_file_content requires file_id")
     try:
+        if not may_read(file_id):
+            raise ToolValidationError(NOT_THEIRS)
         title, body, edited = get_page_view_text(token, cloud_id, str(file_id))
     except ConfluenceAPIError as exc:
         raise _handle_vendor_error(exc) from exc

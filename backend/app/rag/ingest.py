@@ -312,9 +312,11 @@ def create_source(
     department_id: str | None = None,
     agent_id: str | None = None,
     access: str | None = None,
+    readers: list[str] | None = None,
 ) -> dict:
     row = {
         **({"access": access} if access else {}),
+        **({"readers": readers} if readers else {}),
         "org_id": org_id,
         "title": title,
         "type": type_,

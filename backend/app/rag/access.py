@@ -1,8 +1,8 @@
 """Who may find a document. The only place in the server that decides it.
 
 A source is Workspace shared, or restricted to an agent or department: owners and admins, and the people of the
-department or agent it is assigned to. The rule itself is one database function (restricted_rag_sources_for, migration
-20261230150000). It follows the department memberships and assignments that seat_context uses. seat_context isn't called:
+department or agent it is assigned to, or those a sync named because the source app lets them in. The rule itself is one database function (restricted_rag_sources_for, migration
+20261230150000, and 20261230260000 for the names). It follows the department memberships and assignments that seat_context uses. seat_context isn't called:
 it keeps its answer for 30 seconds and takes four reads, and removed access has to count at once.
 
 Every document search asks document_reader for the person who will see the result. Nobody, an unknown person or a failed

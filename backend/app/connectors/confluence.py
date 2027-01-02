@@ -38,6 +38,7 @@ def _request(
     *,
     params: dict[str, Any] | None = None,
     v1: bool = False,
+    json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     base = confluence_api_base_url(cloud_id=cloud_id)
     if v1:
@@ -51,7 +52,7 @@ def _request(
     for attempt in range(MAX_RETRIES + 1):
         try:
             with httpx.Client(timeout=TIMEOUT_SEC) as client:
-                response = client.request(method, url, headers=headers, params=params)
+                response = client.request(method, url, headers=headers, params=params, **({"json": json} if json is not None else {}))
             if attempt < MAX_RETRIES and may_send_again(method, path, status=response.status_code):
                 time.sleep(spread(RETRY_BACKOFF_SEC * (attempt + 1)))
                 continue
@@ -204,47 +205,89 @@ def may_answer_later(exc: Exception) -> bool:
 PARENTS = {"page": "pages", "folder": "folders", "whiteboard": "whiteboards", "database": "databases", "embed": "embeds"}
 
 
-def only_some_may_view(access_token: str, cloud_id: str, content_id: str) -> bool:
-    """Whether Confluence limits who may view this one, by a restriction of its own. What an answer doesn't say isn't a no."""
+def who_may_view(access_token: str, cloud_id: str, content_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The people and groups Confluence limits viewing this one to, by a restriction of its own. None: it has none.
+    What an answer doesn't say isn't a no."""
     said = _request("GET", cloud_id, access_token, f"/content/{content_id}/restriction/byOperation/read", v1=True).get("restrictions")
     lists = [(said.get(who) or {}).get("results") for who in ("user", "group")] if isinstance(said, dict) else []
     if not any(lists) and (not lists or any(not isinstance(found, list) for found in lists)):
         raise ConfluenceAPIError(f"Confluence didn't say who may view {content_id}")
-    return any(lists)
+    people, groups = ([row for row in found or [] if isinstance(row, dict)] for found in lists)
+    return (people, groups) if any(lists) else None
+
+
+Limits = tuple[Any, ...]
 
 
 def view_limits(access_token: str, cloud_id: str, pages: list[dict[str, Any]]) -> Any:
-    """Whether a page may be viewed by some people only. In Confluence a limit on a page or folder holds for everything under it.
-    Each is asked about once. Raises when Confluence doesn't say, so that it's never read as open."""
+    """Whose limits hold for a page: what who_may_view says of it and of everything it is under, which in Confluence all count.
+    Empty: nobody is kept out. None among them: limited, and what it is under couldn't be read, so who may view it isn't known.
+    Each is asked about once. Raises when Confluence doesn't say whether there is any, so that it's never read as open."""
     parents = {page["id"]: page["parent"] for page in pages if "parent" in page}
-    known: dict[str, bool] = {}
+    known: dict[str, Limits] = {}
 
-    def limited(page_id: str) -> bool:
+    def limits(page_id: str) -> Limits:
         at: tuple[str, str] | None = ("page", page_id)
-        way: list[str] = []
-        answer = False
-        while at:
-            kind, here = at
-            if here in known:
-                answer = known[here]
-                break
-            if here in way or kind not in PARENTS:
-                raise ConfluenceAPIError(f"Confluence didn't say what {page_id} is under")
-            way.append(here)
-            if only_some_may_view(access_token, cloud_id, here):
-                answer = True
-                break
-            if here in parents:
-                at = parents[here]
-            else:
-                row = _request("GET", cloud_id, access_token, f"/{PARENTS[kind]}/{here}", params={"status": list(PAGE_STATUSES_BY_ID)} if kind == "page" else None)
-                if str(row.get("id") or "") != here:
+        way: list[tuple[str, Limits]] = []
+        above: Limits = ()
+        try:
+            while at:
+                kind, here = at
+                if here in known:
+                    above = known[here]
+                    break
+                if here in [seen for seen, _ in way] or kind not in PARENTS:
                     raise ConfluenceAPIError(f"Confluence didn't say what {page_id} is under")
-                at = _parent(row)
-        known.update(dict.fromkeys(way, answer))
-        return answer
+                who = who_may_view(access_token, cloud_id, here)
+                way.append((here, () if who is None else ((here, who),)))
+                if here in parents:
+                    at = parents[here]
+                else:
+                    row = _request("GET", cloud_id, access_token, f"/{PARENTS[kind]}/{here}", params={"status": list(PAGE_STATUSES_BY_ID)} if kind == "page" else None)
+                    if str(row.get("id") or "") != here:
+                        raise ConfluenceAPIError(f"Confluence didn't say what {page_id} is under")
+                    at = _parent(row)
+        except Exception:
+            if not any(own for _, own in way):
+                raise
+            # Limited already, whatever is above. Not kept for the others: some may be above its limit.
+            return (*(one for _, own in way for one in own), None)
+        for here, own in reversed(way):
+            above = known[here] = (*own, *above)
+        return above
 
-    return limited
+    return limits
+
+
+def space_readers(access_token: str, cloud_id: str, space_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The people and groups a space is open to, in the shape who_may_view uses. Any other kind of permission is left out."""
+    named: dict[str, list[str]] = {"user": [], "group": []}
+    for row in _paginate(cloud_id, access_token, f"/spaces/{space_id}/permissions", params={"limit": 250}):
+        who, what = row.get("principal") or {}, row.get("operation") or {}
+        if what.get("key") == "read" and what.get("targetType") == "space" and who.get("type") in named and who.get("id"):
+            named[who["type"]].append(str(who["id"]))
+    return [{"accountId": one} for one in dict.fromkeys(named["user"])], [{"id": one} for one in dict.fromkeys(named["group"])]
+
+
+def account(access_token: str, cloud_id: str, account_id: str) -> dict[str, Any]:
+    return _request("GET", cloud_id, access_token, "/user", params={"accountId": account_id}, v1=True)
+
+
+def group_members(access_token: str, cloud_id: str, group_id: str) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    while True:
+        said = _request("GET", cloud_id, access_token, f"/group/{group_id}/membersByGroupId", params={"start": len(found), "limit": 200}, v1=True).get("results")
+        if not isinstance(said, list):
+            raise ConfluenceAPIError("Confluence didn't say who is in a group")
+        found += [row for row in said if isinstance(row, dict)]
+        if len(said) < 200:
+            return found
+
+
+def may_read_content(access_token: str, cloud_id: str, content_id: str, account_id: str) -> bool:
+    """Confluence's own answer for one person, with the site's, the space's and the page's permissions all counted."""
+    asked = {"subject": {"type": "user", "identifier": account_id}, "operation": "read"}
+    return _request("POST", cloud_id, access_token, f"/content/{content_id}/permission/check", json=asked, v1=True).get("hasPermission") is True
 
 
 def get_page_view_text(access_token: str, cloud_id: str, page_id: str) -> tuple[str, str, str | None]:

@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 CONFLUENCE_SCOPES = (
     "read:confluence-content.all read:confluence-space.summary offline_access"
 )
+READER_SCOPES = "read:confluence-groups read:confluence-user read:confluence-content.permission"
 TOKEN_REFRESH_BUFFER_SEC = 300
 
 
@@ -63,12 +64,12 @@ def confluence_redirect_uri(settings: Settings) -> str:
     )
 
 
-def confluence_authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
+def confluence_authorize_url(client_id: str, redirect_uri: str, state: str, *, readers: bool = False) -> str:
     query = urlencode(
         {
             "audience": "api.atlassian.com",
             "client_id": client_id,
-            "scope": CONFLUENCE_SCOPES,
+            "scope": f"{CONFLUENCE_SCOPES} {READER_SCOPES}" if readers else CONFLUENCE_SCOPES,
             "redirect_uri": redirect_uri,
             "state": state,
             "response_type": "code",

@@ -217,6 +217,12 @@ def make_catalog_http_executor(action: str) -> Any:
             headers["Idempotency-Key"] = str(idem)
         path = profile.path_prefix + _build_path(path_template, params, path_params)
         url = f"{base}{path}"
+        if profile.vendor == "confluence" and "pages_id" in path_params:  # Changing a page also answers with what it says.
+            from app.services.confluence_readers import NOT_THEIRS, live_readers
+
+            token = headers["Authorization"].removeprefix("Bearer ")
+            if not live_readers(ctx, conn, token, str(safe_normalize_stored_dict(conn, key="config").get("cloud_id") or ""))(path.partition("/pages/")[2]):
+                raise ToolValidationError(NOT_THEIRS)
 
         query_keys = ("limit", "top", "page", "page_size", "per_page", "cursor", "offset", "query", "q", "filter", "status")
         query = {k: params[k] for k in query_keys if params.get(k) is not None}

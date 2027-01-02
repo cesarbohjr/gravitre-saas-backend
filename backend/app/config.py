@@ -521,6 +521,10 @@ class Settings(BaseSettings):
     # (connectors/confluence_oauth.confluence_credentials).
     confluence_client_id: str = ""
     confluence_client_secret: str = ""
+    # Ask new Confluence connections to also let us see who is in a group, people's addresses and who may view a page. Turn on only
+    # after the Atlassian app has these permissions: it refuses a connection that asks for one it doesn't have. Without them, limited
+    # pages are for owners and admins (services/confluence_readers.py).
+    confluence_reader_scopes_enabled: bool = False
     # Generic OAuth — Xero (PKCE)
     xero_client_id: str = ""
     xero_client_secret: str = ""

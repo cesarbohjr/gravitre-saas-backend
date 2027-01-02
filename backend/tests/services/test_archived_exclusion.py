@@ -43,7 +43,7 @@ MIGRATIONS = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
 @pytest.fixture(autouse=True)
 def _no_live_provider_lookups(monkeypatch):
     monkeypatch.setattr(conf, "get_page_status", lambda *_a, **_k: "current")
-    monkeypatch.setattr("app.connectors.confluence.only_some_may_view", lambda *_a: False)
+    monkeypatch.setattr("app.connectors.confluence.who_may_view", lambda *_a: None)
     monkeypatch.setattr(hs, "crm_object_state", lambda *_a, **_k: "present")
 
 
