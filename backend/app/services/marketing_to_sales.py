@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from math import log, sqrt
+from math import exp, log, prod, sqrt
 from statistics import mean
 from typing import Any
 
@@ -17,6 +17,7 @@ from app.services.business_assessment import WINDOW_DAYS, Reading, count, money
 DETECTOR, LOSS, FORECAST, RANKER = "workflow_anomaly_detector", "deal_loss_scorer", "revenue_forecaster", "recommendation_ranker"
 STEP = 0.30  # Of what the campaign it is taken from spent in the window.
 MIN_ACCEPTED = 10  # Fewer, in all campaigns together, says little about any of them.
+MIN_TO_GIVE = 5  # Opportunities a campaign brought in the window before more budget goes to it.
 MIN_GAP = log(1.25)  # How much less a campaign must bring for the same money, all evidence taken together.
 SURE = {"accepted": 2.5, "fall": 2.5, "hold": 2.0, "partner": 2.0}  # Standard errors before it counts as more than chance.
 RECENT_DAYS = 7
@@ -93,7 +94,8 @@ async def _falls(campaigns: list[_Campaign], now: datetime, mode: str) -> tuple[
 
         def week(first: int, by_day: dict[int, dict[str, Any]] = by_day) -> tuple[float, float]:
             some = [by_day[d] for d in range(first, first + RECENT_DAYS) if d in by_day]
-            return sum(x.get("conversions") or 0 for x in some), sum(x.get("clicks") or 0 for x in some)
+            return max(sum(x.get("conversions") or 0 for x in some), 0), sum(  # An ads app can take conversions back.
+                x.get("clicks") or 0 for x in some)
 
         weeks = [week(first) for first in range(RECENT_DAYS, max(by_day, default=0) - RECENT_DAYS + 2)]
         won, clicks = sum(x.get("conversions") or 0 for d, x in by_day.items() if d >= RECENT_DAYS), sum(x.get("clicks") or 0 for d, x in by_day.items() if d >= RECENT_DAYS)
@@ -190,7 +192,10 @@ async def _projection(history: list[dict[str, Any]], mode: str) -> tuple[dict[st
 
 
 def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], holds: dict[str, list[float]]) -> dict[str, Any] | None:
-    """The campaign to take from, the one to give to, and the reasons. None when nothing stands out at all."""
+    """The campaign to take from, the one to give to, and the reasons. None when no move makes sense.
+
+    Every solid sign is kept in ``signs``, also of a campaign no move starts from.
+    """
     if len(campaigns) < 2:
         return None
     spend = {c.id: sum(x.get("amount") or 0 for x in c.days) for c in campaigns}
@@ -213,25 +218,27 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
         mine, theirs = len(c.deals) + 0.5, sum(len(o.deals) for o in others) + 0.5
         gap = log(theirs / sum(spend[o.id] for o in others) / (mine / spend[c.id]))
         sure = {"accepted": gap / sqrt(1 / mine + 1 / theirs), "fall": falls.get(c.id, (1, 0))[1], "hold": weaker.get(c.id, (1, 0))[1]}
-        to = max(others, key=lambda o: (worth[o.id], o.id))
-        whole = log(worth[to.id] / worth[c.id])
         # What the last period alone says. A campaign that has caught up since isn't one to take from.
-        lately = lambda one: (len(one.now) + 0.5) / one.spend * falls.get(one.id, (1.0,))[0] * weaker.get(one.id, (1.0,))[0]  # noqa: E731
-        if whole <= 0 or lately(to) <= lately(c):
-            continue
-        rest = (sum(len(o.now) for o in others) + 0.5) / sum(o.spend for o in others)
-        if log(rest / ((len(c.now) + 0.5) / c.spend)) < MIN_GAP:
+        lately = lambda one: len(one.now) / one.spend * prod(found[one.id][0] for k, found in (("fall", falls), ("hold", weaker)) if one.id in found and found[one.id][1] >= SURE[k])  # noqa: E731
+        fit = [o for o in others if len(o.now) >= MIN_TO_GIVE and worth[o.id] > worth[c.id] and lately(o) > lately(c)]
+        to = max(fit, key=lambda o: (worth[o.id], o.id)) if fit else None
+        brought = sum(len(o.now) for o in others)
+        if brought < MIN_TO_GIVE or brought / sum(o.spend for o in others) < exp(MIN_GAP) * len(c.now) / c.spend:
             sure["accepted"] = min(sure["accepted"], SURE["accepted"] - 0.5)
+        against = log(sum(worth[o.id] * spend[o.id] for o in others) / sum(spend[o.id] for o in others) / worth[c.id])
+        whole = log(worth[to.id] / worth[c.id]) if to else against
         reasons = [k for k, v in sure.items() if v >= SURE[k]] if whole >= MIN_GAP else []
         score = max(v - SURE[k] for k, v in sure.items()) if whole >= MIN_GAP else -2.0
-        made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "more": worth[to.id] - worth[c.id], "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
         signs += [(c, k) for k in reasons]
+        if to is None:
+            continue
+        made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "more": min(worth[to.id] - worth[c.id], lately(to) - lately(c)), "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
         if best is None or (bool(reasons), whole if reasons else score) > (bool(best["reasons"]), best["gap"] if best["reasons"] else best["score"]):
             best = made
-    if best:
-        best["signs"] = sorted(signs, key=lambda one: one[0] is not best["from"])
-        best["left_by"], best["weaker"] = {i: f[0] for i, f in falls.items()}, {i: f[0] for i, f in weaker.items()}
-    return best
+    if not best and not signs:
+        return None
+    best = best or {"from": None, "to": None}
+    return {**best, "signs": sorted(signs, key=lambda one: one[0] is not best["from"]), "left_by": {i: f[0] for i, f in falls.items()}}
 
 
 def _confidence(score: float) -> float:
@@ -348,7 +355,7 @@ async def investigate_marketing_to_sales(
     settled = [c for c in shown.values() if c.spend > 0 and min(x["day"] for x in c.days) <= start + timedelta(days=3)]
     young = [c.name for c in shown.values() if c.spend > 0 and c not in settled]
     if young:
-        text.append(f"{_listed(young)} began less than {WINDOW_DAYS} days ago, so {'it is' if len(young) == 1 else 'they are'} not judged yet.")
+        text.append(f"{_listed(young)} {'has' if len(young) == 1 else 'have'} shown ads for only part of the last {WINDOW_DAYS} days, so {'it is' if len(young) == 1 else 'they are'} not judged yet.")
     main = max(currencies, key=lambda one: (sum(c.spend for c in settled if c.currency == one), str(one)))
     if len(currencies) > 1:
         text.append("Campaigns in different currencies are shown apart, and no move goes between them.")
@@ -379,8 +386,9 @@ async def investigate_marketing_to_sales(
         out = [{"id": PLAY + "no_change", "play_key": PLAY + "no_change", "kind": "no_change", "moves": [], "spend_after": here, "confidence": 0.5}]
         if over:
             return out
-        if sides:
-            amount = int(STEP * sides["from"].spend * 100) / 100
+        if sides and sides["to"]:
+            # No more than the other campaign spends now: twice its budget is already far from what its figures show.
+            amount = int(min(STEP * sides["from"].spend, sides["to"].spend) * 100) / 100
             if amount > 0:
                 out.append({"id": PLAY + "move_budget", "play_key": PLAY + "move_budget", "kind": "move_budget", "spend_after": here, "confidence": _confidence(sides["score"]),
                             "moves": [{"from": sides["from"].id, "to": sides["to"].id, "amount": amount, "currency": main}]})
@@ -411,13 +419,13 @@ async def investigate_marketing_to_sales(
     for c, sign in sides["signs"] if sides else []:
         records = [c.id, *sorted(d["id"] for d in (c.now if sign != "hold" else [d for d in c.deals if d.get("state", "open") == "open"]))]
         if sign == "accepted" and sides:
-            to = sides["to"] if sides["to"] is not c else sides["from"]
-            per_spend = lambda o: (sum(x.get("conversions") or 0 for x in o.days) + 0.5) / max(sum(x.get("amount") or 0 for x in o.days), 1)  # noqa: E731
-            others_rate = sorted(per_spend(o) for o in settled if o is not c)
+            rest = [o for o in settled if o is not c]
+            per_spend = lambda o: o.conversions / o.spend  # noqa: E731
+            others_rate = sorted(per_spend(o) for o in rest)
             looks = c.conversions >= 5 and per_spend(c) >= 0.8 * others_rate[len(others_rate) // 2]
-            cost = lambda x: f"{money(x.spend, main)} for {count(len(x.now), 'opportunity', 'opportunities')}"  # noqa: E731
+            cost = lambda some: f"{money(sum(x.spend for x in some), main)} for {count(sum(len(x.now) for x in some), 'opportunity', 'opportunities')}"  # noqa: E731
             findings.append({"relationship": "conversions_without_sales" if looks else "spend_without_sales", "campaign": c.id, "areas": ["marketing", "sales"], "basis": "observed", "records": records,
-                             "text": f"{c.name} spent {cost(c)} {arrived}; {to.name} spent {cost(to)}." + (f" {ads.label} alone makes {c.name} look fine: it counts {c.conversions:,.0f} conversions." if looks else "")})
+                             "text": f"{c.name} spent {cost([c])} {arrived}; {rest[0].name if len(rest) == 1 else 'the other campaigns together'} spent {cost(rest)}." + (f" {ads.label} alone makes {c.name} look fine: it counts {c.conversions:,.0f} conversions." if looks else "")})
         elif sign == "fall" and sides:
             earlier = sum((_at(d) or now) <= now - timedelta(days=RECENT_DAYS) for d in c.now)
             findings.append({"relationship": "recent_fall", "campaign": c.id, "areas": ["marketing", "sales"], "basis": "inferred", "records": records,
@@ -431,7 +439,7 @@ async def investigate_marketing_to_sales(
                          "text": f"Opportunities that didn't come from ads ({_listed(partner['names'])}) went from {partner['old']} to {partner['new']}, faster than those from campaigns."})
     notes = list(text)  # What was left out, or isn't known, whatever is put first.
     goal = None
-    if first == "move_budget" and sides:
+    if first == "move_budget" and sides and sides["to"]:
         c, to = sides["from"], sides["to"]
         amount = next(o for o in offered if o["kind"] == "move_budget")["moves"][0]["amount"]
         if not findings:  # Put first by earlier results alone: what is seen now is said as it is.
@@ -440,7 +448,8 @@ async def investigate_marketing_to_sales(
         more = amount * sides["more"]  # Above 0, or there would be no move.
         goal = {"metric": f"Opportunities {arrived}", "baseline": total, "target": total + max(1, round(more)), "unit": "opportunities", "days": WINDOW_DAYS}
         text.append(f"Put first: move {money(amount, main)} from {c.name} to {to.name}. Total spend stays the same.")
-        text.append(f"A goal you could set: from {total} to {goal['target']} opportunities in {WINDOW_DAYS} days. That is a target, not a forecast.")
+        text.append(f"A goal you could set: from {total} to {goal['target']} opportunities in {WINDOW_DAYS} days. That is a target, not a forecast."
+                    + (f" It assumes the fall in {c.name} lasts." if "fall" in sides["reasons"] else ""))
     elif first == "partner":
         text.append("Put first: work with the partners and other free sources that already bring opportunities, and leave the budget as it is.")
     elif over and approved:

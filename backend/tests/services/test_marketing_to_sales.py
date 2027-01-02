@@ -149,7 +149,7 @@ def test_no_move_goes_between_currencies_or_from_a_campaign_that_just_began():
     assert look(read(euros, uneven()[1].rows))["first"] == "no_change"
     young = [*ads(("a", 900, 3), days=12), *ads(("b", 300, 3), ("c", 300, 3))]
     out = look(read(young, deals("a", 1, before=0) + deals("b", 15) + deals("c", 15)))
-    assert out["first"] == "no_change" and "Campaign a began" in " ".join(out["text"])
+    assert out["first"] == "no_change" and "Campaign a has shown ads for only part" in " ".join(out["text"])
 
 
 def test_a_fall_that_only_just_began_is_seen_by_the_detector_and_by_nothing_else():
@@ -242,6 +242,38 @@ def test_free_sources_that_only_held_up_better_have_not_grown(new, old):
 def test_a_campaign_that_caught_up_is_not_one_to_take_from():
     out = look(read(ads(("a", 300, 3), ("b", 300, 3)), deals("a", 16, before=2) + deals("b", 15, before=70)))
     assert out["first"] == "no_change" and not out["findings"] and out["goal"] is None and not [o for o in out["options"] if o["kind"] == "move_budget" and o["moves"][0]["from"] == "a"]
+
+
+@pytest.mark.parametrize("small, to", [((3, 0), "b"), ((1, 1), "b"), ((3, 6), "c")])
+def test_budget_goes_only_to_a_campaign_that_brings_opportunities(small, to):
+    before, now = small
+    out = look(read(ads(("a", 300, 3), ("b", 300, 3), ("c", 5, 3)), deals("a", 5) + deals("b", 30) + deals("c", now, before=before)))
+    (move,) = one(out, "move_budget")["moves"]
+    assert (move["from"], move["to"]) == ("a", to) and move["amount"] <= {"b": 2700, "c": 150}[to]
+    alone = look(read(ads(("a", 300, 3), ("c", 5, 3)), deals("a", 12) + deals("c", 0, before=3)))
+    assert alone["first"] == "no_change" and [o["kind"] for o in alone["options"]] == ["no_change"]
+
+
+@pytest.mark.parametrize("small", [0, 1])
+def test_a_campaign_is_not_called_costly_beside_one_that_brought_nothing(small):
+    out = look(read(ads(("a", 300, 3), ("b", 5, 3)), deals("a", 15) + deals("b", small, before=8)))
+    assert out["first"] == "no_change" and not out["findings"]
+
+
+def test_a_goal_rests_on_the_lower_of_the_last_days_and_the_whole_period():
+    out = look(read(even()[0].rows, deals("a", 5, before=5) + deals("b", 20, before=60)))
+    assert out["goal"]["target"] == 25 + round(2700 * 15 / 9000)
+
+
+def test_looking_fine_counts_the_same_days_it_shows():
+    rows = [{**x, "conversions": 40 if x["id"] == "a" and x["day"] < NOW - timedelta(days=30) else x["conversions"]} for x in ads(("a", 300, 0.2), ("b", 300, 4))]
+    assert "look fine" not in " ".join(look(read(rows, uneven()[1].rows))["text"])
+
+
+def test_conversions_an_ads_app_took_back_do_not_stop_it():
+    rows = [{**x, "conversions": -2 if x["id"] == "a" and x["day"] > NOW - timedelta(days=7) else x["conversions"]} for x in even()[0].rows]
+    out = look(read(rows, even()[1].rows))
+    assert out["state"] == "compared" and out["findings"][0]["relationship"] == "recent_fall"
 
 
 def test_nothing_looks_fine_in_ads_without_conversions():
