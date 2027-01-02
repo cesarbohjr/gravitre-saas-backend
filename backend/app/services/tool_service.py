@@ -3917,6 +3917,49 @@ def _exec_googleads_campaigns_update_budget(
     )
 
 
+def _budget_split_call(ctx: ToolContext, params: dict[str, Any], *budgets: str) -> tuple[str, str, str, dict[str, Any]]:
+    """Connector id, token, customer and arguments for a budget move between two campaigns."""
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        amount = Decimal(str(params.get("daily_amount"))) * 1_000_000
+        if not amount.is_finite() or amount != int(amount):
+            raise ValueError
+        approved = {name: int(str(params.get(name))) for name in budgets}
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ToolValidationError(f"{', '.join(('daily_amount', *budgets))} must be given as numbers") from exc
+    campaigns = {name: str(params.get(name) or "").strip() for name in ("from_campaign_id", "to_campaign_id")}
+    if not all(campaigns.values()):
+        raise ToolValidationError("from_campaign_id and to_campaign_id are required")
+    conn = _connector_by_type(ctx, "google_ads", params)
+    cid, token = _google_vendor_token(ctx, "google_ads", params)
+    return cid, token, _ads_customer_id(conn, params), {
+        "developer_token": _ads_developer_token(ctx), "login_customer_id": _ads_login_customer_id(conn, params),
+        "amount_micros": int(amount), **campaigns, **approved}
+
+
+def _exec_googleads_campaigns_get_budget_split(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    from app.connectors.google_ads import GoogleAdsAPIError, read_budget_split
+
+    cid, token, customer, arguments = _budget_split_call(ctx, params)
+    try:
+        result = read_budget_split(token, customer, **arguments)
+    except GoogleAdsAPIError as exc:
+        raise _vendor_api_error(exc, "google_ads") from exc
+    return NormalizedResult(success=True, action="googleads.campaigns.get_budget_split", connector_id=cid, data={**result, "connector_id": cid})
+
+
+def _exec_googleads_campaigns_update_budget_split(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    from app.connectors.google_ads import GoogleAdsAPIError, move_campaign_budget
+
+    cid, token, customer, arguments = _budget_split_call(ctx, params, "from_budget_micros", "to_budget_micros")
+    try:
+        result = move_campaign_budget(token, customer, **arguments)
+    except GoogleAdsAPIError as exc:
+        raise _vendor_api_error(exc, "google_ads") from exc
+    return NormalizedResult(success=True, action="googleads.campaigns.update_budget_split", connector_id=cid, data={**result, "connector_id": cid})
+
+
 def _exec_googleads_campaigns_pause(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     from app.connectors.google_ads import GoogleAdsAPIError, set_campaign_status
 
@@ -5111,6 +5154,8 @@ _TOOL_REGISTRY: dict[str, ToolExecutor] = {
     "googleads.reports.performance": _exec_googleads_reports_performance,
     "googleads.keywords.list": _exec_googleads_keywords_list,
     "googleads.campaigns.update_budget": _exec_googleads_campaigns_update_budget,
+    "googleads.campaigns.get_budget_split": _exec_googleads_campaigns_get_budget_split,
+    "googleads.campaigns.update_budget_split": _exec_googleads_campaigns_update_budget_split,
     "googleads.campaigns.pause": _exec_googleads_campaigns_pause,
     "googleads.campaigns.resume": _exec_googleads_campaigns_resume,
     "googleads.accounts.list": _exec_googleads_accounts_list,

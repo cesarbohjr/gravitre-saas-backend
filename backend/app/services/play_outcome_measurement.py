@@ -61,6 +61,7 @@ MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
 _RECOMMENDATION_BASIS = "recommendation_selection_basis"
 _POLICY_DEFAULT = "policy_default"
+READ_CONNECTOR = "_read_connector_id"
 
 # Scheduling hints only, not execution authority. A restart begins another
 # scan; stored decisions and stable learning IDs make cycling safe.
@@ -117,8 +118,13 @@ def source_record_candidates(
     *,
     output: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    evidence_connectors: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Records a write produced that some pack recipe can verify later."""
+    """Records a write produced that some pack recipe can verify later.
+
+    ``evidence_connectors`` names, per app, the connection this run read it with. Without what a recipe
+    needs to read later, the candidate is kept and says so: the result then closes as not known.
+    """
     from app.outcome_packs.registry import recipes_for_action
 
     out: list[dict[str, Any]] = []
@@ -144,6 +150,9 @@ def source_record_candidates(
                     "system": recipe.source_system,
                     "record_type": recipe.record_type,
                     "record_id": record_id,
+                    **({"tokens": {name: str(read_field(output or {}, path) or "") for name, path in recipe.record_tokens.items()}}
+                       if recipe.record_tokens else {}),
+                    **({"read_connector_id": (evidence_connectors or {}).get(recipe.source_system)} if recipe.read_as_evidence else {}),
                 }
             )
     return out
@@ -197,7 +206,8 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
             tokens[f"window_start{name}"] = windows[f"baseline_start{name}"]
             tokens[f"window_end{name}"] = windows[f"baseline_end{name}"]
     params = _fill(dict(recipe.read_params), tokens)
-    params[recipe.record_id_param] = record_id
+    if recipe.record_id_param:
+        params[recipe.record_id_param] = record_id
     return params
 
 
@@ -269,10 +279,18 @@ def tool_reader(
                 return {"current": None, "baseline": None}
             return {"current": current.data, "baseline": None, "measurement_source": observed}
 
-        current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        scope, expected_id, bound = ctx, connector_id, {}
+        if recipe.read_as_evidence:
+            expected_id = str(windows.get(READ_CONNECTOR) or "")
+            if not expected_id or not _connector_usable(client, org_id, environment_name, expected_id):
+                return {"current": None, "baseline": None}
+            scope, bound = replace(ctx, connector_id=expected_id), {"connector_id": expected_id}
+        if any(not windows.get(name) for name in recipe.record_tokens):
+            return {"current": None, "baseline": None}
+        current = invoke_compiled_read(scope, recipe.read_action, {**read_params(recipe, record_id, windows, baseline=False), **bound})
         # A scoped read must return from the same connector, not merely a
         # successful record with a matching ID. Apply this to both operands.
-        if connector_id is not None and getattr(current, "connector_id", None) != connector_id:
+        if expected_id is not None and getattr(current, "connector_id", None) != expected_id:
             return {"current": None, "baseline": None}
         if recipe.key == "accounting-invoice-collection" and current.success:
             from app.services.accounting_payment_evidence import reconcile_scoped_invoice_read
@@ -280,9 +298,9 @@ def tool_reader(
             return {"current": data, "baseline": None}
         baseline = None
         if recipe.baseline_read:
-            baseline = invoke_compiled_read(ctx, recipe.read_action,
-                                            read_params(recipe, record_id, windows, baseline=True))
-            if connector_id is not None and getattr(baseline, "connector_id", None) != connector_id:
+            baseline = invoke_compiled_read(scope, recipe.read_action,
+                                            {**read_params(recipe, record_id, windows, baseline=True), **bound})
+            if expected_id is not None and getattr(baseline, "connector_id", None) != expected_id:
                 return {"current": None, "baseline": None}
         return {
             "current": current.data if current.success else None,
@@ -605,7 +623,8 @@ def measure_actioned_row(
         if now < earliest:
             summary.pending += len(open_contributions)
             continue
-        windows = measurement_windows(actioned_at, now, recipe)
+        windows = {**measurement_windows(actioned_at, now, recipe), **(candidate.get("tokens") or {}),
+                   READ_CONNECTOR: candidate.get("read_connector_id")}
         receipt = candidate.get("governed_receipt")
         expected = measurement_source(receipt.get("source")) if isinstance(receipt, dict) else None
         if expected is not None:
@@ -728,6 +747,16 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     return list(q.order("id" if rotate else "created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
 
 
+def _connector_usable(client: Any, org_id: str, environment: str, connector_id: str) -> bool:
+    from app.connectors.constants import is_connector_usable
+
+    rows = (
+        client.table("connectors").select("id, status, deleted_at").eq("org_id", org_id)
+        .eq("id", connector_id).eq("environment", environment).limit(2).execute().data or []
+    )
+    return len(rows) == 1 and rows[0].get("deleted_at") is None and is_connector_usable(rows[0].get("status"))
+
+
 class MeasurementScopeUnavailable(ValueError):
     """The run that made a write, or its environment or connector, can't be proven."""
 
@@ -739,8 +768,6 @@ def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tup
     sealed receipt provides the canonical source. If both are present they
     must agree. Historical unbound rows cannot prove a measurement scope.
     """
-    from app.connectors.constants import is_connector_usable
-
     run_id = row.get("workflow_run_id")
     if not run_id or str(row.get("org_id") or "") != str(org_id):
         raise MeasurementScopeUnavailable("measurement requires the originating run")
@@ -768,12 +795,7 @@ def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tup
         connector_id = source["connector_id"]
     if not isinstance(connector_id, str) or not connector_id or connector_id != connector_id.strip():
         raise MeasurementScopeUnavailable("measurement requires the originating connector")
-    connectors = (
-        client.table("connectors").select("id, status, deleted_at").eq("org_id", org_id)
-        .eq("id", connector_id).eq("environment", environment).limit(2).execute().data or []
-    )
-    if (len(connectors) != 1 or connectors[0].get("deleted_at") is not None
-            or not is_connector_usable(connectors[0].get("status"))):
+    if not _connector_usable(client, org_id, environment, connector_id):
         raise MeasurementScopeUnavailable("originating connector unavailable in its environment")
     return environment, connector_id
 

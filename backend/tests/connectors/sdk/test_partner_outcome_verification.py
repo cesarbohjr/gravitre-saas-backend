@@ -306,7 +306,7 @@ def test_sdk_definition_supplies_governed_receipt_source_and_independent_read():
     recipe = SimpleNamespace(
         key="proof-sdk-update", source_system=VENDOR, record_type="ticket",
         match_actions=[WRITE], read_action=READ, record_id_param="key",
-        record_id_fields=["record"], read_params={}, baseline_read=False,
+        record_id_fields=["record"], read_params={}, baseline_read=False, read_as_evidence=False, record_tokens={},
     )
     def source(args=ARGS, environment="development"):
         return approved_write_source(client, "org-1", environment=environment,
@@ -353,7 +353,7 @@ def test_sdk_manifest_record_argument_survives_canonical_workflow_outcome_bridge
 
     pack = SimpleNamespace(pack_id="sdk-proof")
     recipe = SimpleNamespace(key="sdk-proof-update", match_actions=[WRITE], source_system=VENDOR,
-                             record_type="ticket", record_id_fields=["record"])
+                             record_type="ticket", record_id_fields=["record"], read_as_evidence=False, record_tokens={})
     monkeypatch.setattr("app.outcome_packs.registry.verification_recipes", lambda: [(pack, recipe)])
 
     def snapshot(action, args):

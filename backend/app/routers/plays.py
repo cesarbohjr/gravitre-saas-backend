@@ -59,6 +59,8 @@ class RunPlayRequest(BaseModel):
     # Objective execution, where Core's claim fixes the plan revision.
     plan_revision_id: str | None = Field(default=None, alias="planRevisionId", max_length=36)
     decision_id: str | None = Field(default=None, alias="decisionId", max_length=36)
+    # The business briefing that offered this Play. Its values are read from there, never from the request.
+    briefing_id: str | None = Field(default=None, alias="briefingId", max_length=64)
 
     model_config = {"populate_by_name": True}
 
@@ -662,6 +664,34 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
     return bindings
 
 
+def _inputs_from_briefing(client: Any, org_id: str, role: str, environment_name: str, play_key: str,
+                          body: RunPlayRequest, objective_claim: Any, bindings: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the Play runs with, or a refusal before anything is made. Those are 422s: a 409 on a start means it may have begun."""
+    from app.auth.platform_admin import is_org_admin_role
+    from app.services.briefing_run_inputs import AppsUnread, BriefingOptionUnavailable, briefing_run_inputs, needs_briefing
+
+    if not needs_briefing(play_key):
+        raise HTTPException(status_code=422, detail="This Play doesn't start from a briefing.")
+    if not is_org_admin_role(role):
+        raise HTTPException(status_code=403, detail="Only owners and admins can start what the business briefing suggests.")
+    if environment_name != "production":  # Its figures are Production's, and so are its campaigns.
+        raise HTTPException(status_code=422, detail="The business briefing is about Production. Switch to Production to start this.")
+    if objective_claim is not None:
+        raise HTTPException(status_code=422, detail="Start this from the business briefing, not from a Goal's plan.")
+    play = get_platform_play(play_key)
+    definitions = [(get_workflow_def(client, org_id, str(b.get("workflowId") or "")) or {}).get("definition") or {} for b in bindings]
+    actions = [{str((step.get("config") or {}).get("action")) for step in d.get("steps") or []} for d in definitions]
+    if not all(any({a, a.replace("google_ads.", "googleads.")} & held for a in group) for group in play.write_action_groups for held in actions):
+        # Installed while an app was missing, its steps were left out. An approval of nothing would look like a change made.
+        raise HTTPException(status_code=422, detail="This Play was set up before its apps were connected. Install it again, then start it.")
+    try:
+        return briefing_run_inputs(client, org_id, body.briefing_id, play_key)
+    except AppsUnread as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except BriefingOptionUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @to_the_end
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
@@ -837,8 +867,15 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         _require_opportunity_evidence_read(play.key, workflow_id, definition)
 
     from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
+    from app.services.briefing_run_inputs import ALREADY_STARTED, needs_briefing, start_id, take_failed_start
+
+    from_briefing = {}
+    if body.briefing_id or needs_briefing(play.key):
+        from_briefing = _inputs_from_briefing(client, org_id, _role, environment_name, play.key, body, objective_claim, bindings)
 
     play_run_id = objective_claim.run_id if objective_claim is not None else str(uuid4())
+    if from_briefing:
+        play_run_id = start_id(org_id, body.briefing_id, play.key)
     play_row = {
         "id": play_run_id,
         "org_id": org_id,
@@ -854,6 +891,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         "metadata": {
             "execution_authority": "canonical_workflow_runtime",
             **opportunity_metadata,
+            **({"briefing_id": body.briefing_id} if from_briefing else {}),
             **({"work_object_id": work_object_id} if work_object_id else {}),
             **({"business_entity_id": business_entity_id} if business_entity_id else {}),
         },
@@ -886,20 +924,29 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             if prior is not None:
                 return replay(prior)
     else:
-        client.table("play_runs").insert(play_row).execute()
+        from postgrest.exceptions import APIError
 
+        try:
+            client.table("play_runs").insert(play_row).execute()
+        except APIError as exc:
+            if not from_briefing or exc.code != "23505":
+                raise
+            if not take_failed_start(client, org_id, play_row):
+                # Known, so a 422: a 409 on a start means it may have begun.
+                raise HTTPException(status_code=422, detail=ALREADY_STARTED) from exc
 
     workflow_runs: list[dict[str, Any]] = []
     run_ids: list[str] = []
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None else execute_workflow
+            execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None or from_briefing else execute_workflow
             result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
                     playKey=play.key,
                     parameters={
+                        **from_briefing,
                         "play": {
                             "key": play.key,
                             "version": play.version,
@@ -921,6 +968,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 environment_name=environment_name,
                 settings=settings,
                 **prepared_kwargs,
+                **({"from_briefing": True} if from_briefing else {}),
                 **({"opportunity_environment_id": opportunity_environment_id}
                    if opportunity_environment_id is not None else {}),
                 **({"objective_environment_id": objective_claim.environment_id,

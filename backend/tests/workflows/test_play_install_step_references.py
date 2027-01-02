@@ -38,7 +38,7 @@ PLAYS = sorted(
     for _pack, play in play_assets()
     if _binds_from_steps(play.model_dump()["workflow_steps"])
 )
-# The six sales and growth Plays this binding was built for. Other packs' Plays
+# The six sales and growth Plays this binding was built for, and the briefing's budget move. Other packs' Plays
 # that bind from steps (MSP sla-rescue, since AUTO-3c) are covered by the
 # install tests below but are not part of this count.
 SALES_AND_GROWTH_PLAYS = sorted(
@@ -115,8 +115,8 @@ def _install(store, steps, declared):
     return store.def_updates[-1]["definition"]
 
 
-def test_the_six_sales_and_growth_plays_bind_from_steps():
-    assert len(SALES_AND_GROWTH_PLAYS) == 6, SALES_AND_GROWTH_PLAYS
+def test_the_sales_and_growth_plays_bind_from_steps():
+    assert len(SALES_AND_GROWTH_PLAYS) == 7, SALES_AND_GROWTH_PLAYS
     assert set(SALES_AND_GROWTH_PLAYS) <= {key for key, *_ in PLAYS}
 
 
@@ -129,7 +129,8 @@ def test_play_installs_and_every_step_reference_names_a_stored_node(store, key, 
     declared_from = {(by_manifest[s["id"]], param): spec["from_step"] for s in steps
                      for param, spec in ((s.get("config") or {}).get("param_sources") or {}).items()
                      if isinstance(spec, dict) and "from_step" in spec}
-    assert f"{key}-analyze" in declared_from.values()
+    # The budget move takes nothing from the model: its values come from the briefing and the read before the approval.
+    assert (f"{key}-analyze" in declared_from.values()) is (key != "marketing_to_sales_move_budget")
     froms = members = 0
     for step in definition["steps"]:
         for param, spec in ((step.get("config") or {}).get("param_sources") or {}).items():

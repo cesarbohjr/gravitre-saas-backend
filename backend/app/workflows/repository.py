@@ -524,6 +524,7 @@ def create_execute_run(
     approver_roles_source: str | None = None,
     ticket_run_id: str | None = None,
     event_run_id: str | None = None,
+    from_briefing: bool = False,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required.
 
@@ -534,9 +535,12 @@ def create_execute_run(
     recorded without it (including every run created before this change) keeps its list enforced.
     """
     from app.billing.entitlement_service import assert_org_can_start_work
+    from app.services.briefing_run_inputs import refuse_without_briefing
     from app.services.run_approver_rules import SOURCE_KEY, SOURCES
 
     assert_org_can_start_work(client, org_id)
+    if not from_briefing:
+        refuse_without_briefing(client, org_id, workflow_id, definition_snapshot, parameters)
     parameters = strip_resume_state(parameters, org_id=org_id)
     if isinstance(parameters, dict) and SOURCE_KEY in parameters:
         logger.warning("approver_roles_source_dropped org_id=%s workflow_id=%s", org_id, workflow_id)

@@ -663,6 +663,10 @@ class InvokeToolHandler(StepHandler):
             success=True,
             params=invoke_params,
         )
+        # The connection it ran with, as the run knows it and not as the app says: a result is checked with that one later.
+        snapshot.pop("connector_used", None)
+        if getattr(result, "connector_id", None):
+            snapshot["connector_used"] = str(result.connector_id)
         if cfg.get("require_ticket_identity"):
             from app.capability_ontology.registry import get_capability
 

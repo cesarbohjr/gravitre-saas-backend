@@ -412,6 +412,12 @@ async def _start_event_triggered_run(
         assert_org_can_start_work(client, org_id)
     except HTTPException:
         return {"workflow_id": workflow_id, "status": "skipped", "reason": "plan_required"}
+    from app.services.briefing_run_inputs import refuse_without_briefing
+
+    try:
+        refuse_without_briefing(client, org_id, workflow_id, definition, parameters)
+    except HTTPException as exc:
+        return {"workflow_id": workflow_id, "status": "skipped", "reason": str(exc.detail)}
     progress["run_write_attempted"] = True
     created_run = create_execute_run(
         client=client,

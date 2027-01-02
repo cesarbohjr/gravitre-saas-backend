@@ -24,7 +24,7 @@ MAX_APPS = 25
 OFF = {"inactive", "disconnected", "disabled", "paused"}
 UNREADABLE = "Its records came in a form this can't read."
 NOT_COUNTED: dict[str, Any] = {}  # A record left out on purpose, such as a draft. None means it couldn't be understood.
-_NO_CENTS = {"BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"}
+NO_CENTS = {"BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"}
 
 
 Page = tuple[list[Any] | None, dict[str, Any] | None, bool]  # Its rows (None when the answer has no list), what to ask for next, all read.
@@ -105,7 +105,7 @@ def _pipedrive(d: dict[str, Any]) -> dict[str, Any] | None:
 
 def _stripe(i: dict[str, Any]) -> dict[str, Any] | None:
     currency = _currency(i.get("currency"))
-    unit = 1 if currency in _NO_CENTS else 100
+    unit = 1 if currency in NO_CENTS else 100
     status = str(i.get("status") or "")
     if status in {"draft", "void", "deleted"}:
         return NOT_COUNTED

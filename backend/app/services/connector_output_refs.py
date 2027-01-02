@@ -125,6 +125,14 @@ def extract_step_output_ref(step: dict[str, Any]) -> dict[str, Any] | None:
     record_ids = _record_ids(snap, nested)
     if record_ids:
         ref["record_ids"] = record_ids
+    measured_by = safe_normalize_stored_dict(snap, key="measured_by")
+    if measured_by:
+        ref["measured_by"] = {str(k): str(v)[:500] for k, v in measured_by.items() if isinstance(v, (str, int))}
+    if snap.get("connector_used"):
+        ref["connector_used"] = str(snap["connector_used"])
+    evidence = safe_normalize_stored_dict(snap, key="record_read_source").get("connector_id")
+    if evidence:
+        ref["evidence_connector_id"] = str(evidence)
     params_ids = safe_normalize_stored_dict(snap, key="params_ids")
     if params_ids:
         ref["params_ids"] = params_ids

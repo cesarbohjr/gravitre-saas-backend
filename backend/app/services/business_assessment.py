@@ -655,7 +655,7 @@ def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> N
                   urgency=2, basis=f["basis"], areas=f["areas"], sources=[ads.label, crm.label], noun="opportunity", many="opportunities", order="Largest first", size=None,
                   short="campaigns that bring few sales" if f["relationship"] != "partner_growth" else "opportunities that don't come from ads",
                   goal={"text": f"Get {goal['target']} opportunities in {goal['days']} days by moving {money(move['amount'], move['currency'])} from {name} to {named[move['to']]}", "metric": goal["metric"],
-                        "baseline": goal["baseline"], "target": goal["target"], "unit": goal["unit"], "days": goal["days"], "needs": [ads.label, crm.label]} if mine and move and goal else None)
+                        "baseline": goal["baseline"], "target": goal["target"], "unit": goal["unit"], "days": goal["days"], "needs": [ads.label, crm.label], "play": "marketing_to_sales_move_budget"} if mine and move and goal else None)
 
 
 def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] | None = None, compared: dict[str, Any] | None = None) -> dict[str, Any]:

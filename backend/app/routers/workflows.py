@@ -1935,7 +1935,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
                        environment_name: str, settings: Settings, *,
                        objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
                        prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
-                       opportunity_environment_id: str | None = None) -> dict | _OpenedRun:
+                       opportunity_environment_id: str | None = None, from_briefing: bool = False) -> dict | _OpenedRun:
     """Create the run and charge for it. Returns the answer if it waits for approval, else the run to carry out."""
     if org_id is None:
         raise HTTPException(
@@ -2201,6 +2201,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
                 **({"opportunity_environment_id": opportunity_environment_id}
                    if opportunity_environment_id is not None else {}),
                 workflow_version_id=workflow_version_id,
+                **({"from_briefing": True} if from_briefing else {}),
             )
         except Exception as exc:
             if (opportunity_environment_id is not None and getattr(exc, "code", None) == "23514"
@@ -2306,6 +2307,7 @@ def _open_workflow_run(body: ExecuteRequest, current_user: dict, org_id: str | N
                 approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
+                **({"from_briefing": True} if from_briefing else {}),
             )
         except Exception:
             active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
@@ -2336,7 +2338,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                             environment_name: str, settings: Settings, *,
                             objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
                             prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
-                            opportunity_environment_id: str | None = None) -> dict:
+                            opportunity_environment_id: str | None = None, from_briefing: bool = False) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     # One start at a time per workspace, and none of its runs can be decided until this is done.
     async with turn(f"start:{org_id}"):
@@ -2349,6 +2351,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             prepared_objective_digest=prepared_objective_digest,
             ticket_trigger=ticket_trigger,
             opportunity_environment_id=opportunity_environment_id,
+            from_briefing=from_briefing,
         )
     if isinstance(opened, dict):
         return opened

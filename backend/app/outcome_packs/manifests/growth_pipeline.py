@@ -183,6 +183,22 @@ KPIS: list[dict[str, Any]] = [
         "synonyms": ["opportunities", "deals created", "new deals", "opps", "sales opportunities"],
     },
     {
+        "key": "campaign_opportunities",
+        "label": "Opportunities from rebalanced campaigns",
+        "description": "Opportunities the CRM records for two campaigns together in the 28 days after budget moved between them, against the 28 days before.",
+        "unit": "count",
+        "direction": "increase",
+        "kind": "business",
+        "aggregation": "count",
+        "department": "marketing",
+        "departments": ["marketing", "growth"],
+        "source_system": "hubspot",
+        "source_record_type": "campaign_pair",
+        "verification_recipe": "crm-campaign-opportunities",
+        "evidence_strategy": "Count deals by first campaign in two equal windows. More came after the move; that doesn't show the move caused it.",
+        "synonyms": ["opportunities from campaigns"],
+    },
+    {
         "key": "qualified_pipeline_value",
         "label": "Qualified pipeline value",
         "description": "Amount on open or won deals the Play created or advanced, read from the CRM.",
@@ -260,7 +276,49 @@ KPIS: list[dict[str, Any]] = [
     },
 ]
 
+_MOVE_DAYS = 28
+# Both campaigns, by name and by number: a CRM may have either, as the briefing counts them.
+_CAMPAIGNS = ("from_campaign", "to_campaign", "from_campaign_id", "to_campaign_id")
+
+
+def _campaign_deals(token: str) -> dict[str, Any]:
+    """Deals HubSpot says first came from this Google Ads campaign, created in the window."""
+    return {"filters": [
+        {"propertyName": "hs_analytics_source", "operator": "EQ", "value": "PAID_SEARCH"},
+        {"propertyName": "hs_analytics_source_data_1", "operator": "EQ", "value": token},
+        {"propertyName": "createdate", "operator": "GTE", "value": "{window_start_ms}"},
+        {"propertyName": "createdate", "operator": "LT", "value": "{window_end_ms}"},
+    ]}
+
+
 RECIPES: list[dict[str, Any]] = [
+    {
+        "key": "crm-campaign-opportunities",
+        "source_system": "hubspot",
+        "record_type": "campaign_pair",
+        "match_actions": ["google_ads.campaigns.update_budget_split", "googleads.campaigns.update_budget_split"],
+        "read_action": "hubspot.deals.search",
+        "record_id_param": "",
+        "record_id_fields": ["entity_id"],
+        "record_tokens": {name: f"measured_by.{name}" for name in _CAMPAIGNS},
+        "read_as_evidence": True,
+        "read_params": {"limit": 1, "properties": ["createdate"],
+                        "filter_groups": [_campaign_deals("{" + name + "}") for name in _CAMPAIGNS]},
+        "baseline_read": True,
+        "verification_method": "crm_campaign_window_comparison",
+        # Only once the whole window has passed, so both windows are equally long.
+        "measure_after_hours": 24 * _MOVE_DAYS,
+        "measure_window_days": _MOVE_DAYS,
+        "contributions": [
+            {
+                "metric_key": "campaign_opportunities",
+                "when": {"field": "current.total", "op": "gt", "value_field": "baseline.total"},
+                "fail_when": {"field": "current.total", "op": "lt", "value_field": "baseline.total"},
+                "value": {"field": "current.total"},
+                "baseline": {"field": "baseline.total"},
+            }
+        ],
+    },
     {
         "key": "crm-company-qualification",
         "source_system": "hubspot",
@@ -705,6 +763,54 @@ PLAYS: list[dict[str, Any]] = [
         capability_groups=[["crm.pipeline.open.read"], ["crm.deal.update"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
+    play(
+        # The business briefing's option of the same name, so its verified results rank that option next time.
+        "marketing_to_sales_move_budget",
+        "Move Budget Between Campaigns",
+        "Move part of one Google Ads campaign's daily budget to another that brings more opportunities for the money. The total stays the same.",
+        objective="Get more opportunities from the same ad budget.",
+        kpis=["campaign_opportunities"],
+        outcome_event="campaign_budget_moved",
+        trigger={"type": "manual"},
+        agent_seed=_SEED_STRATEGIST,
+        task=(
+            "Explain the proposed budget move in plain words for the person who approves it: which campaign gives, which gets, "
+            "how much a day, and what could go wrong. Don't suggest other amounts or campaigns."
+        ),
+        evidence_steps=[
+            tool_step(
+                "read-campaign-deals",
+                "Read opportunities from ads",
+                "hubspot.deals.search",
+                param_sources={"limit": 25, "filter_groups": [{"filters": [
+                    {"propertyName": "hs_analytics_source", "operator": "EQ", "value": "PAID_SEARCH"}]}]},
+                require_records=True,
+            ),
+            tool_step(
+                "read-budgets",
+                "Read both campaign budgets",
+                "googleads.campaigns.get_budget_split",
+                connector="google_ads",
+                param_sources={"from_campaign_id": "$FROM_CAMPAIGN_ID", "to_campaign_id": "$TO_CAMPAIGN_ID", "daily_amount": "$DAILY_AMOUNT"},
+            ),
+        ],
+        action_steps_after=[
+            approval_step("approve-budget-move", "Approve the budget move", "Changes two Google Ads campaign budgets"),
+            tool_step(
+                "move-budget",
+                "Move the budget",
+                "googleads.campaigns.update_budget_split",
+                connector="google_ads",
+                # All from the read before the approval, so the approver sees exactly what is sent.
+                param_sources={name: {"from_step": "read-budgets", "path": [name]} for name in (
+                    "from_campaign_id", "to_campaign_id", "daily_amount", "from_budget_micros", "to_budget_micros", "connector_id")},
+            ),
+        ],
+        required_connector_groups=[["google_ads"], ["hubspot"]],
+        read_action_groups=[["hubspot.deals.search"], ["google_ads.campaigns.get_budget_split"]],
+        write_action_groups=[["google_ads.campaigns.update_budget_split"]],
+        write_actions=[{"action": "google_ads.campaigns.update_budget_split", "approval": "always"}],
+    ),
 ]
 
 
@@ -730,6 +836,7 @@ def _fixtures() -> dict[str, Any]:
             "record_id": "deal-1",
             "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD", "closedate": "2026-09-10"}},
         },
+        "crm-campaign-opportunities": {"record_id": "111:222:50000000:80000000:5000000", "current": {"total": 9}, "baseline": {"total": 6}},
     }
 
 
@@ -859,7 +966,7 @@ def build() -> dict[str, Any]:
                     "title": "Funnel",
                     "kpi_keys": [
                         "accounts_qualified", "mql", "qualified_leads", "outreach_delivered", "replies",
-                        "meetings_booked", "opportunities_created", "deals_won",
+                        "meetings_booked", "opportunities_created", "campaign_opportunities", "deals_won",
                     ],
                 },
                 {
@@ -900,6 +1007,8 @@ def build() -> dict[str, Any]:
                 "hubspot.contacts.create",
                 "hubspot.deals.create",
                 "clay.crm.sync",
+                "google_ads.campaigns.update_budget_split",
+                "googleads.campaigns.update_budget_split",
             ],
             "max_autonomy": "act_with_approval",
         },
@@ -916,7 +1025,7 @@ def build() -> dict[str, Any]:
             "slug": "growth-pipeline-operator",
             "title": "Growth Pipeline Operator",
             "description": (
-                "Work toward a qualified-lead, meeting, pipeline or revenue objective with seven Plays, "
+                "Work toward a qualified-lead, meeting, pipeline or revenue objective with eight Plays, "
                 "provider fallbacks, approval-governed outreach and CRM-verified results."
             ),
             "department_label": "Growth",
@@ -930,7 +1039,14 @@ def build() -> dict[str, Any]:
                     "required": True,
                     "connectPath": "/connectors?type=hubspot",
                     "requirementNote": "System of record for leads, meetings, deals and revenue.",
-                }
+                },
+                {
+                    "connectorType": "google_ads",
+                    "label": "Google Ads",
+                    "required": False,
+                    "connectPath": "/connectors?type=google_ads",
+                    "requirementNote": "Needed only to move budget between campaigns.",
+                },
             ],
             "business_outcome": "Grow verified qualified leads, meetings, pipeline and won revenue.",
             "use_case": "Growth pipeline generation",
