@@ -55,7 +55,7 @@ A signed app doesn't yet update itself: it tells people a new version is out and
 4. **Android.** Upload the signed bundle to Play's internal test, install it from there on a phone, then ask for review. Turn on Play App Signing.
 5. **iPhone.** Upload to TestFlight, test on a phone, then ask for review.
 
-To go back: for the desktop, turn the bad release on GitHub back into a draft, which takes it off the download page, and set `latest.json` to the earlier version, which stops the notice in installed apps. Chrome and both phone stores can't return to an old file; upload the old code under a higher number.
+To go back: for the desktop, turn the bad release on GitHub back into a draft, which takes it off the download page, and set `latest.json` to the earlier version, which stops the notice in installed apps. Then raise the version number before the next desktop merge, or the same bad number is published again and people who have it aren't told. Chrome and both phone stores can't return to an old file; upload the old code under a higher number.
 
 ## Checks on real devices, after release
 

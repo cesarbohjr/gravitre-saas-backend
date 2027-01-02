@@ -109,7 +109,7 @@ jobs:
           version=$(jq -r .version apps/mobile/src-tauri/tauri.conf.json)
           grep -q "name='app.gravitre.mobile' .*versionName='$version'" out/android.txt
           # Exactly the list in FRONT_007_STORE_SUBMISSION_PREP.md, section 2: one more or one fewer fails.
-          grep -oE "uses-permission: name='[^']+'" out/android-permissions.txt | cut -d"'" -f2 | grep -v '^app.gravitre.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$' | sort -u > asked.txt
+          grep -oE "uses-permission[^:]*: name='[^']+'" out/android-permissions.txt | cut -d"'" -f2 | grep -v '^app.gravitre.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$' | sort -u > asked.txt
           printf 'android.permission.%s\n' BLUETOOTH INTERNET MODIFY_AUDIO_SETTINGS RECORD_AUDIO USE_BIOMETRIC USE_FINGERPRINT | diff - asked.txt
       - *keep
 
