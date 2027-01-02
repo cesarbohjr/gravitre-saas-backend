@@ -20,6 +20,7 @@ const stubCalls: {
   rightPanel: Array<Record<string, unknown>>
 } = { transcript: [], composer: [], leftPanel: [], rightPanel: [] }
 
+vi.mock("@/hooks/use-account-profile", () => ({ useAccountProfile: () => ({ displayName: "Dana", email: "d@example.com" }) }))
 vi.mock("@/components/gravitre/ai-conversation-core", () => ({
   GravitreAIConversationTranscript: (props: Record<string, unknown>) => {
     stubCalls.transcript.push(props)

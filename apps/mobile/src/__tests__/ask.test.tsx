@@ -3,7 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError, createApi, type Conversation } from "@companion/api"
-import { Ask, ASK_OFFLINE, ASK_UNCONFIRMED } from "../screens/Ask"
+import { ASK_UNCONFIRMED } from "@companion/ask-failure"
+import { Ask, ASK_OFFLINE } from "../screens/Ask"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -51,10 +52,10 @@ describe("Ask (Nexus) on the phone", () => {
     await act(async () => button("New conversation")!.click())
     await type("How long?")
     await submit()
-    expect(host.querySelector(".src summary")!.textContent).toBe("Sources (1)")
+    expect(host.querySelector(".gc-srcs summary")!.textContent).toContain("1 source")
     await act(async () => button("Refunds")!.click())
     expect(api.passage).toHaveBeenCalledWith("p1")
-    expect(host.querySelector(".src blockquote")!.textContent).toBe("Within 30 days.")
+    expect(host.querySelector(".gc-srcs blockquote")!.textContent).toBe("Within 30 days.")
   })
 
   it("lists the workspace's conversations and opens one with its history", async () => {
@@ -112,7 +113,9 @@ describe("Ask (Nexus) on the phone", () => {
       await type("Pay the vendor")
       await submit()
       expect(api.chat).toHaveBeenCalledTimes(1)
-      expect(host.querySelector('[role="alert"]')?.textContent).toBe(ASK_UNCONFIRMED)
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(`Not confirmed. ${ASK_UNCONFIRMED}`)
+      // Asking twice could do the work twice, so that isn't offered.
+      expect(button("Try again")).toBeUndefined()
       expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toBe("")
       await act(async () => root.unmount())
       root = createRoot(host)
@@ -126,7 +129,7 @@ describe("Ask (Nexus) on the phone", () => {
     await flush()
     await type("Hi")
     await submit()
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("You don't have access to Nexus in this workspace.")
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This wasn’t sent. You don't have access to Nexus in this workspace.")
   })
 
   it("after a workspace switch: a late answer isn't shown, and a conversation started in the old workspace isn't asked in", async () => {

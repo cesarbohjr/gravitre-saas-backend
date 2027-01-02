@@ -47,5 +47,7 @@ export function parseChatError(error: Error): string {
   if (/403|forbidden/i.test(raw)) return "Access denied"
   if (/429|rate limit/i.test(raw)) return "Too many requests"
   if (/503|unavailable/i.test(raw)) return "AI assistant is unavailable"
+  // A body with no reason in it, or a proxy's web page, says nothing to a person.
+  if (/^[{[<]/.test(raw)) return "Gravitre couldn’t answer that message"
   return raw.length <= 180 ? raw : `${raw.slice(0, 177)}...`
 }

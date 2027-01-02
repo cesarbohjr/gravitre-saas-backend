@@ -82,7 +82,7 @@ describe("Ask list, native design", () => {
     })
     await act(async () => button("Send")!.click())
     await flush()
-    const card = host.querySelector(".pend") as HTMLElement
+    const card = host.querySelector(".gc-ok") as HTMLElement
     expect(card.textContent).toContain("Lifecycle stage: Lead → MQL")
     expect(card.textContent).toContain("+1 more step")
     expect([...card.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Review in Approvals"])

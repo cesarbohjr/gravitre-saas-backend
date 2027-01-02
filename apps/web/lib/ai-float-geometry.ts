@@ -6,7 +6,7 @@ import type { WindowSize } from "@/hooks/use-window-resize"
 
 export const AI_FLOAT_GEOMETRY_STORAGE_KEY = "gravitre.ai.float.geometry.v1"
 
-export const GRAVITRE_FLOAT_DEFAULT_SIZE: WindowSize = { width: 520, height: 560 }
+export const GRAVITRE_FLOAT_DEFAULT_SIZE: WindowSize = { width: 440, height: 680 }
 export const GRAVITRE_FLOAT_MIN_SIZE: WindowSize = { width: 400, height: 420 }
 export const GRAVITRE_FLOAT_MAX_SIZE: WindowSize = { width: 720, height: 760 }
 

@@ -56,7 +56,7 @@ export default function HowGravitreUsesYourContextPage() {
               It searches the web only when a question needs it.
             </p>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Under an answer, <span className="text-foreground">Why this answer?</span> lists the sources that
+              Under an answer, <span className="text-foreground">Why this answer?</span> (the i button) lists the sources that
               reply used, how recently each was updated when that is known, and anything it left out and why.
             </p>
           </li>

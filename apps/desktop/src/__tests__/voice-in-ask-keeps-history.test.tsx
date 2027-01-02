@@ -106,10 +106,10 @@ it("the first spoken turn in an open conversation carries its earlier messages",
   )
   await act(async () => store!.go("ask"))
   await settle()
-  const row = [...host.querySelectorAll<HTMLButtonElement>("button.cv")].find((b) => b.textContent?.includes("Renewals"))
+  const row = [...host.querySelectorAll<HTMLButtonElement>("button.row")].find((b) => b.textContent?.includes("Renewals"))
   await act(async () => row!.click())
   await settle()
-  const voice = [...host.querySelectorAll<HTMLButtonElement>(".mode button")].find((b) => b.textContent?.includes("Voice"))
+  const voice = host.querySelector<HTMLButtonElement>("button[aria-label='Talk']")
   await act(async () => voice!.click())
   const orb = () => host.querySelector<HTMLButtonElement>("button[class*='orb']")!
   await vi.waitFor(() => expect(orb()?.disabled).toBe(false))

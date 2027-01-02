@@ -1,35 +1,33 @@
 "use client"
 
 /**
- * Chat session controls — department · persona · speed.
- *
- * Desktop (handoff 5a/5b): one consolidated trigger
- *   "Support · Friendly Assistant | FAST ▾"
- * Mobile (handoff 4*): chip row — Support ▾ · FAST · Friendly Assistant ▾
+ * Who answers and how: department, response style, speed and spoken voice, in one menu behind the
+ * name on the message box.
  */
 
-import { Check, ChevronDown } from "lucide-react"
-import { cn } from "@/lib/utils"
-import { DepartmentGlyph } from "@/components/agents/department-icon"
+import { ChevronDown } from "lucide-react"
+import { GravitreMark } from "@/components/brand/gravitre-mark"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { DEPARTMENT_ALL, DEPARTMENT_OPTIONS } from "@/lib/department-context"
-import {
-  CHAT_PERSONA_OPTIONS,
-  resolveChatPersonaLabel,
-} from "@/lib/chat-personas"
+import { DepartmentGlyph } from "@/components/agents/department-icon"
+import { CHAT_PERSONA_OPTIONS, resolveChatPersonaLabel } from "@/lib/chat-personas"
 
-type ChatSpeed = "fast" | "deep"
+export type ChatSpeed = "fast" | "deep"
 
-type ChatSessionControlsProps = {
+export type ChatSessionControlsProps = {
+  /** The agent this Chat is with, or Gravitre itself. */
+  name: string
   department: string
   onDepartmentChange: (value: string) => void
   persona: string
@@ -37,37 +35,32 @@ type ChatSessionControlsProps = {
   personaDisabled?: boolean
   chatMode: ChatSpeed
   onChatModeChange: (value: ChatSpeed) => void
-  className?: string
+  /** Spoken voice. Left out when there is nothing to choose. */
+  voice?: {
+    label: string
+    value: string
+    options: Array<{ value: string; label: string; detail?: string }>
+    onChange: (value: string) => void
+    disabled?: boolean
+    loading?: boolean
+  } | null
 }
 
-function departmentLabel(id: string): string {
-  return DEPARTMENT_OPTIONS.find((o) => o.id === id)?.label ?? id
-}
+const SPEED_LABEL: Record<ChatSpeed, string> = { fast: "Fast", deep: "Agent" }
 
-function ChipTrigger({
-  children,
-  className,
-  "aria-label": ariaLabel,
-}: {
-  children: React.ReactNode
-  className?: string
-  "aria-label": string
-}) {
+function Choice({ label, value, disabled }: { label: string; value: string; disabled?: boolean }) {
   return (
-    <DropdownMenuTrigger
-      className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[color:var(--chat-surface-border,var(--divide))] bg-transparent px-2.5 text-[11px] font-medium text-[color:var(--chat-surface-muted,var(--g-text-muted))] transition-colors hover:bg-foreground/[0.03] data-[state=open]:bg-foreground/[0.04] sm:h-7 sm:rounded-md sm:text-[11px]",
-        className,
-      )}
-      aria-label={ariaLabel}
-    >
-      {children}
-      <ChevronDown className="h-3 w-3 opacity-60" aria-hidden />
-    </DropdownMenuTrigger>
+    <DropdownMenuSubTrigger disabled={disabled} className="gap-3">
+      <span className="flex min-w-0 flex-1 items-baseline justify-between gap-4">
+        <span className="whitespace-nowrap">{label}</span>
+        <span className="truncate text-muted-foreground">{value}</span>
+      </span>
+    </DropdownMenuSubTrigger>
   )
 }
 
 export function ChatSessionControls({
+  name,
   department,
   onDepartmentChange,
   persona,
@@ -75,136 +68,88 @@ export function ChatSessionControls({
   personaDisabled,
   chatMode,
   onChatModeChange,
-  className,
+  voice,
 }: ChatSessionControlsProps) {
-  const dept = departmentLabel(department)
-  const personaLabel = resolveChatPersonaLabel(persona)
-  const speedLabel = chatMode === "deep" ? "Agent" : "Fast"
+  const dept = DEPARTMENT_OPTIONS.find((o) => o.id === department)?.label ?? department
+  const scoped = Boolean(department) && department !== DEPARTMENT_ALL
+  const style = resolveChatPersonaLabel(persona)
 
   return (
-    <div className={cn("flex min-w-0 items-center gap-1.5", className)}>
-      {/* Desktop — single consolidated control (handoff 5a/5b) */}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className={cn(
-            "hidden h-8 max-w-[min(100%,22rem)] shrink-0 items-center gap-1.5 truncate rounded-md border border-[color:var(--chat-surface-border,var(--divide))] bg-transparent px-2.5 text-[11px] text-[color:var(--chat-surface-muted,var(--g-text-muted))] transition-colors hover:bg-foreground/[0.03] data-[state=open]:bg-foreground/[0.04] sm:inline-flex",
-          )}
-          aria-label={`Session: ${dept}, ${personaLabel}, ${speedLabel}`}
-        >
-          {department && department !== DEPARTMENT_ALL ? <DepartmentGlyph department={department} size={12} /> : null}
-          <span className="truncate">
-            {dept} · {personaLabel}
-          </span>
-          <span className="shrink-0 border-l border-[color:var(--chat-surface-border,var(--divide))] pl-1.5 font-bold uppercase tracking-wide text-brand-text">
-            {speedLabel}
-          </span>
-          <ChevronDown className="h-3 w-3 shrink-0 opacity-60" aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="z-[70] w-64">
-          <DropdownMenuLabel className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Department
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={department} onValueChange={onDepartmentChange}>
-            {DEPARTMENT_OPTIONS.map((option) => (
-              <DropdownMenuRadioItem key={option.id} value={option.id} className="gap-2 text-xs">
-                {option.id === DEPARTMENT_ALL ? null : <DepartmentGlyph department={option.id} size={13} />}
-                {option.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Response style
-          </DropdownMenuLabel>
-          {CHAT_PERSONA_OPTIONS.map((option) => (
-            <DropdownMenuItem
-              key={option.key}
-              disabled={personaDisabled}
-              className={cn(
-                "flex items-center justify-between gap-2 text-xs",
-                persona === option.key && "bg-primary/10 text-primary",
-              )}
-              onClick={() => onPersonaChange(option.key)}
-            >
-              <span>{option.label}</span>
-              {persona === option.key ? <Check className="h-3.5 w-3.5" /> : null}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Speed
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={chatMode}
-            onValueChange={(v) => onChatModeChange(v as ChatSpeed)}
-          >
-            <DropdownMenuRadioItem value="fast" className="text-xs">
-              Fast — lighter reasoning
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="deep" className="text-xs">
-              Agent — full tool surface
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      {/* Mobile — three chips (handoff 4*) */}
-      <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto sm:hidden">
-        <DropdownMenu>
-          <ChipTrigger aria-label={`Department: ${dept}`}>
-            <span className="truncate">{dept === "All departments" ? "All" : dept}</span>
-          </ChipTrigger>
-          <DropdownMenuContent align="start" className="z-[70] w-56">
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        type="button"
+        className="gc-tb"
+        aria-label={`${name}. ${dept}, ${style}, ${SPEED_LABEL[chatMode]}. Change how this chat answers`}
+      >
+        <span className="gc-mark">
+          <GravitreMark title="" aria-hidden />
+        </span>
+        <span className="nm">{scoped ? `${name} · ${dept}` : name}</span>
+        <ChevronDown className="!h-3 !w-3 opacity-60" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-72">
+        <DropdownMenuSub>
+          <Choice label="Department" value={dept} />
+          <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
             <DropdownMenuRadioGroup value={department} onValueChange={onDepartmentChange}>
               {DEPARTMENT_OPTIONS.map((option) => (
-                <DropdownMenuRadioItem key={option.id} value={option.id} className="text-xs">
+                <DropdownMenuRadioItem key={option.id} value={option.id} className="gap-2">
+                  {option.id === DEPARTMENT_ALL ? null : <DepartmentGlyph department={option.id} size={13} />}
                   {option.label}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <button
-          type="button"
-          onClick={() => onChatModeChange(chatMode === "deep" ? "fast" : "deep")}
-          className={cn(
-            "h-8 shrink-0 rounded-full border px-2.5 text-[11px] font-bold uppercase tracking-wide",
-            chatMode === "deep"
-              ? "border-info/30 bg-info/10 text-info"
-              : "border-brand/30 bg-transparent font-bold text-brand-text",
-          )}
-          title={
-            chatMode === "deep"
-              ? "Agent mode. Can use your connected apps."
-              : "Fast mode. Quicker, simpler answers."
-          }
-          aria-label={`Speed: ${speedLabel}. Tap to switch.`}
-        >
-          {speedLabel}
-        </button>
-
-        <DropdownMenu>
-          <ChipTrigger aria-label={`Response style: ${personaLabel}`} className="max-w-[9rem]">
-            <span className="truncate">{personaLabel}</span>
-          </ChipTrigger>
-          <DropdownMenuContent align="end" className="z-[70] w-56">
-            {CHAT_PERSONA_OPTIONS.map((option) => (
-              <DropdownMenuItem
-                key={option.key}
-                disabled={personaDisabled}
-                className={cn(
-                  "text-xs",
-                  persona === option.key && "bg-primary/10 text-primary",
-                )}
-                onClick={() => onPersonaChange(option.key)}
-              >
-                {option.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </div>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <Choice label="Response style" value={style} disabled={personaDisabled} />
+          <DropdownMenuSubContent className="w-56">
+            <DropdownMenuRadioGroup value={persona} onValueChange={onPersonaChange}>
+              {CHAT_PERSONA_OPTIONS.map((option) => (
+                <DropdownMenuRadioItem key={option.key} value={option.key}>
+                  {option.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <Choice label="Speed" value={SPEED_LABEL[chatMode]} />
+          <DropdownMenuSubContent className="w-64">
+            <DropdownMenuRadioGroup value={chatMode} onValueChange={(v) => onChatModeChange(v as ChatSpeed)}>
+              <DropdownMenuRadioItem value="fast">Fast: quicker, simpler answers</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="deep">Agent: can use your connected apps</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        {voice ? (
+          <DropdownMenuSub>
+            <Choice label="Spoken voice" value={voice.loading ? "Loading…" : voice.label} disabled={voice.disabled || voice.loading} />
+            <DropdownMenuSubContent className="max-h-80 w-72 overflow-y-auto">
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">How replies sound. Response style is how they’re written.</p>
+              <DropdownMenuRadioGroup value={voice.value} onValueChange={voice.onChange}>
+                {voice.options.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{option.label}</span>
+                      {option.detail ? <span className="truncate text-xs text-muted-foreground">{option.detail}</span> : null}
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              {voice.options.length < 2 ? (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                  No agent has its own voice yet. An admin can choose one on the agent’s page.
+                </p>
+              ) : null}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <a href="/ai/help/control">How Gravitre keeps you in control</a>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

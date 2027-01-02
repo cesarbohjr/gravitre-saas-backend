@@ -10,8 +10,6 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { ArrowUp, ArrowRight } from "lucide-react"
-import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
 import { TYPE } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
 import { useGravitreAIWorkspace, type GravitreAISelectedEntity } from "@/components/gravitre/ai-workspace-provider"
@@ -96,28 +94,24 @@ export function AskGravitreComposer({
       )}
 
       <form
-        className={cn("flex gap-2", isMap ? "" : "mt-4")}
+        className={cn("gc", !isMap && "mt-4")}
         onSubmit={(event) => {
           event.preventDefault()
           summon(input, true)
           setInput("")
         }}
       >
-        <Input
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder={isMap ? "Ask Gravitre anything about your business…" : "Ask a question…"}
-          aria-label="Ask Gravitre"
-          className={isMap ? "h-10 border-[color:var(--g-brand-border)]/40 bg-background/80" : undefined}
-        />
-        <Button
-          type="submit"
-          size="icon"
-          disabled={!input.trim()}
-          aria-label="Ask Gravitre"
-        >
-          <ArrowUp className="h-4 w-4" />
-        </Button>
+        <div className="gc-ask">
+          <input
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder={isMap ? "Ask Gravitre anything about your business…" : "Ask a question…"}
+            aria-label="Ask Gravitre"
+          />
+          <button type="submit" className="gc-go" disabled={!input.trim()} aria-label="Ask Gravitre">
+            <ArrowUp strokeWidth={2.4} aria-hidden />
+          </button>
+        </div>
       </form>
 
       {usingFallback && !isMap ? (

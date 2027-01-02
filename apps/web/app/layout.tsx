@@ -4,6 +4,7 @@ import { SpeedInsights } from '@vercel/speed-insights/next'
 import { RootProviders } from '@/components/root-providers'
 import { geist, geistMono } from '@/fonts/geist'
 import './globals.css'
+import './ai-chat.css'
 
 // Allow pinch-to-zoom for accessibility (low-vision users).
 // iOS auto-zoom on focus is prevented via 16px-minimum input font sizes, not by blocking zoom.

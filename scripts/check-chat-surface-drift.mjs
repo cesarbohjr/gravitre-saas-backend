@@ -236,6 +236,8 @@ for (const rel of requiredImporters) {
   let src = ""
   try {
     src = readFileSync(full, "utf8")
+    // The full page and every window show this one conversation body; the workspace hands it the voice.
+    if (rel.endsWith("/ai-workspace.tsx")) src += readFileSync(join(WEB, "app/(app)/ai/_components/chat-body.tsx"), "utf8")
   } catch {
     failures.push(`${rel}: missing required chat surface`)
     continue
@@ -262,6 +264,7 @@ for (const rel of requiredImporters) {
   const wiresDuplex =
     src.includes("duplex={{") ||
     src.includes("duplex={duplexControls") ||
+    (src.includes("duplex: duplexControls") && src.includes("{...props.voice}")) ||
     src.includes("duplex={buildDuplexControls")
   if (!wiresDuplex) {
     failures.push(

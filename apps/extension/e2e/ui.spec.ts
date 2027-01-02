@@ -83,9 +83,13 @@ const approval = { id: "apr_1", title: "Update the deal stage to Proposal", stat
 const SAMPLE = JSON.parse(readFileSync(join(HERE, "..", "..", "web", "__tests__", "briefing", "sample.json"), "utf8")) as Record<string, unknown>
 let briefing: Record<string, unknown> = {}
 let asked: Record<string, unknown>[] = []
+let answers: Array<{ status?: number; body?: unknown; drop?: boolean; wait?: Promise<void> }> = []
+let more: Record<string, unknown> = {}
 test.beforeEach(() => {
   briefing = { briefing: SAMPLE, latest_sweep: { id: "s1", status: "partial", created_at: "2027-01-01T08:02:00Z" }, readiness: { connector_count: 6 } }
   asked = []
+  answers = []
+  more = {}
 })
 
 async function open(page: Page, file: "popup.html" | "sidepanel.html", state: State, foreign: string[], errors: string[], role?: "owner" | "member") {
@@ -110,8 +114,11 @@ async function open(page: Page, file: "popup.html" | "sidepanel.html", state: St
     }
     if (path === "/api/extension/chat") {
       asked.push(route.request().postDataJSON() as Record<string, unknown>)
-      return json({ answer: "Start with the tickets.", conversationId: "c1" })
+      const next = answers.shift()
+      if (!next) return json({ answer: "Start with the tickets.", conversationId: "c1" })
+      return (next.wait ?? Promise.resolve()).then(() => (next.drop ? route.abort("internetdisconnected") : route.fulfill({ status: next.status ?? 200, contentType: "application/json", body: JSON.stringify(next.body) })))
     }
+    if (path in more) return json(more[path])
     return json({})
   })
   // Given a role, the person has been past the first-run step; without one the panel opens on it.
@@ -263,5 +270,138 @@ test("the briefing is not offered to a member", async ({ page }) => {
   await open(page, "sidepanel.html", "signed-in", [], errors, "member")
   await expect(page.getByRole("tab", { name: "Approvals" })).toBeVisible()
   await expect(page.getByRole("tab", { name: "Briefing" })).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+/** Everything Chat in the side panel could do before its redesign, still here and still working. */
+const ANSWER = {
+  answer: "You're on track. SLA breaches are down **14%**.\n\n- 41 so far, see [the report](https://example.com/r)\n- Most are `P2`\n\n<img src=x onerror=alert(1)>",
+  conversationId: "c1",
+  contextSources: { usedCount: 2, used: [{ name: "SLA tickets", kind: "Zendesk", texts: ["41 tickets."] }, { name: "Support team", kind: "Memory" }], skipped: [{ label: "HubSpot", count: 2 }] },
+}
+const shot = (page: Page, name: string) => (process.env.CHAT_SHOTS ? page.screenshot({ path: join(process.env.CHAT_SHOTS, `${name}-${test.info().project.name}.png`) }) : null)
+
+async function openChat(page: Page, { onPage = false } = {}) {
+  more["/api/agents"] = { agents: [{ id: "a1", name: "Inbound Lead Triage", role: "Sales", department: "Sales" }, { id: "a2", name: "Ticket Helper", department: "Support" }] }
+  more["/api/extension/workflows"] = { workflows: [{ id: "w1", name: "Lead follow-up", progressSteps: [{ label: "Draft the email", action: "gmail.messages.draft" }] }] }
+  more["/api/org/role-permissions"] = { my_role: "owner", my_capabilities: ["approve_writes"] }
+  more["/api/extension/workflows/execute"] = { confirmationToken: "tok-1", workflowName: "Lead follow-up", progressSteps: [{ label: "Draft the email", action: "gmail.messages.draft" }] }
+  await page.setViewportSize({ width: 400, height: 800 })
+  await page.addInitScript(({ onPage }) => {
+    const w = window as unknown as { chrome: { tabs: Record<string, unknown> }; listened: number; SpeechRecognition: unknown }
+    w.listened = 0
+    w.SpeechRecognition = class { start() { w.listened++ } abort() {} }
+    document.addEventListener("DOMContentLoaded", () => {
+      if (!onPage) w.chrome.tabs.query = async () => [{ id: 1, url: "https://example.com/", title: "Example" }]
+      w.chrome.tabs.sendMessage = (_id: number, m: { type: string }, cb: (v: unknown) => void) => cb(m.type === "GV_SELECTION" ? { ok: true, text: "Dana runs support." } : { ok: true, kind: "people", context: { fullName: "Dana Reyes", company: "Northwind", title: "COO" }, text: "Dana Reyes, COO" })
+    })
+  }, { onPage })
+  const errors: string[] = []
+  await open(page, "sidepanel.html", "signed-in", [], errors, "owner")
+  return errors
+}
+const ask = async (page: Page, text: string) => {
+  await page.getByLabel("Message").fill(text)
+  await page.getByLabel("Message").press("Enter")
+}
+
+test("chat in the side panel: start, work, answer and approval", async ({ page }) => {
+  const errors = await openChat(page)
+  await expect(page.getByRole("heading", { name: "What can I do for you?" })).toBeVisible()
+  for (const name of ["New conversation", "More", "Choose an agent", "Commands", "Talk", "Send", "1 approval waiting", "Lead follow-up", "Continue on web ↗"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible()
+  await shot(page, "start")
+  await check(page, "chat start")
+  await keyboard(page, "chat start")
+
+  let finish = () => {}
+  answers.push({ wait: new Promise<void>((r) => (finish = r)), body: ANSWER })
+  await ask(page, "How are breaches?")
+  await expect(page.getByRole("status", { name: "Thinking…" })).toBeVisible()
+  await shot(page, "working")
+  finish()
+  await expect(page.locator(".gc-a b")).toHaveText("14%")
+  await expect(page.locator(".gc-a li")).toHaveCount(2)
+  await expect(page.getByRole("link", { name: "the report" })).toHaveAttribute("href", "https://example.com/r")
+  await expect(page.locator(".gc-a img"), "words stay words").toHaveCount(0)
+  await expect(page.getByText("Inbound Lead Triage · Sales")).toBeVisible()
+  await shot(page, "answer")
+  await page.getByText("1 source · 1 also used · 2 left out").click()
+  await page.getByText("SLA tickets · Zendesk").click()
+  await expect(page.getByText("41 tickets.")).toBeVisible()
+  for (const name of ["Copy", "Ask again", "Read aloud"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible()
+  await shot(page, "sources")
+  await check(page, "chat answer")
+
+  await page.getByRole("button", { name: "New conversation" }).click()
+  await page.getByRole("button", { name: "Lead follow-up" }).click()
+  await expect(page.getByText("Needs approval")).toBeVisible()
+  await shot(page, "approval")
+  await check(page, "chat approval")
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByText("Cancelled. Nothing ran.")).toBeVisible()
+
+  answers.push({ status: 500, body: { detail: "HubSpot stopped responding" } })
+  await ask(page, "Update the dates")
+  await expect(page.getByRole("alert")).toContainText("Not confirmed. HubSpot stopped responding. Check this conversation and Approvals before asking again.")
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0)
+  await shot(page, "failed")
+  await check(page, "chat failed")
+  expect(errors).toEqual([])
+})
+
+test("chat: asking again is offered only when Gravitre turned the message away", async ({ page }) => {
+  await openChat(page)
+  answers.push({ status: 429, body: { detail: "Too many requests" } }, { drop: true })
+  await ask(page, "Update the dates")
+  await expect(page.getByRole("alert")).toContainText("This wasn't sent.")
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(page.getByRole("alert")).toContainText("Your message may have arrived.")
+  await expect(page.locator(".gc-u")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0)
+  expect(asked).toHaveLength(2)
+})
+
+test("chat: a plan staged by the answer is approved in the chat", async ({ page }) => {
+  await openChat(page)
+  more["/api/approvals"] = { approvals: [] }
+  answers.push({ body: { answer: "I drafted it.", conversationId: "c1", pendingTask: { title: "Send 6 emails", steps: ["Send the reminder"] } } })
+  const decided: string[] = []
+  await page.route(`${API}/api/approvals**`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ approvals: [{ ...approval, viewer_can_approve: true, context: { ...approval.context, conversation_id: "c1" } }] }) }))
+  await page.route(`${API}/api/approvals/*/approve`, (route) => { decided.push(route.request().url()); return route.fulfill({ status: 200, contentType: "application/json", body: "{}" }) })
+  await ask(page, "Remind them")
+  await expect(page.getByRole("button", { name: "Edit" })).toBeVisible()
+  await page.getByRole("button", { name: "Approve plan" }).click()
+  await expect(page.getByText("Approved. The plan is running.")).toBeVisible()
+  expect(decided).toHaveLength(1)
+})
+
+test("chat: the open page, a selection, commands, agents and voice", async ({ page }) => {
+  const errors = await openChat(page, { onPage: true })
+  await expect(page.getByText("Page context · Person")).toBeVisible()
+  await expect(page.getByText("Suggested for this page")).toBeVisible()
+  await shot(page, "page")
+  await check(page, "chat on a page")
+  await page.getByRole("button", { name: "Commands" }).click()
+  await expect(page.getByRole("menuitem", { name: "Summarize page" })).toBeVisible()
+  await shot(page, "commands")
+  await page.keyboard.press("Escape")
+  await page.getByLabel("Message").fill("@")
+  await page.getByRole("menuitem", { name: /Ticket Helper/ }).click()
+  await expect(page.getByLabel("Message")).toHaveAttribute("placeholder", "Ask Ticket Helper anything")
+  await page.getByRole("button", { name: "Selection" }).click()
+  await expect(page.getByRole("button", { name: "Selection" })).toHaveAttribute("aria-pressed", "true")
+  await ask(page, "Who is this?")
+  await expect(page.getByText("Start with the tickets.")).toBeVisible()
+  expect(asked[0]).toMatchObject({ agentId: "a2", pageContext: { fullName: "Dana Reyes", selection: "Dana runs support." } })
+  await page.getByRole("button", { name: "Stop", exact: true }).click()
+  await expect(page.getByText(/^Not using this page/)).toBeVisible()
+  await page.getByRole("button", { name: "Use page" }).click()
+  await page.getByRole("button", { name: "Talk", exact: true }).click()
+  expect(await page.evaluate(() => (window as unknown as { listened: number }).listened)).toBe(1)
+  await expect(page.locator(".orb")).toBeVisible()
+  await expect(page.locator(".sp-chat")).toHaveCount(0)
+  await shot(page, "voice")
+  await page.getByRole("button", { name: "Switch to text", exact: true }).click()
+  await expect(page.getByText("Start with the tickets.")).toBeVisible()
   expect(errors).toEqual([])
 })

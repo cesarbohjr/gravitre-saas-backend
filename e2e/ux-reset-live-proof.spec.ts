@@ -1,10 +1,13 @@
 import { test, expect } from "@playwright/test"
 import {
+  messageBox,
   mockCanonicalChat,
+  openFloating,
   openHelper,
   readAiDebug,
   waitForRuntime,
   waitForTestApi,
+  windowControl,
 } from "./helpers/canonical-ai"
 
 const SHOTS = "e2e/artifacts/phase-live-proof"
@@ -14,8 +17,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     await mockCanonicalChat(page)
     await page.goto("/e2e/shots/home")
     await expect(page.locator("[data-gravitre-ai-helper]")).toBeVisible({ timeout: 60_000 })
-    await openHelper(page)
-    await waitForRuntime(page)
+    await openFloating(page)
 
     const compact = page.locator("[data-gravitre-float-workspace]")
     await expect(compact).toBeVisible()
@@ -25,7 +27,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     const compactBox = await compact.boundingBox()
     expect(compactBox).toBeTruthy()
 
-    await page.locator("[data-chat-window-control='expand']").click()
+    await windowControl(page, "expand")
     const shell = page.locator("[data-gravitre-ai-shell]")
     await expect(shell).toBeVisible({ timeout: 30_000 })
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("expanded")
@@ -45,8 +47,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     await mockCanonicalChat(page, { slowMs: 800, toolThenText: true })
     await page.goto("/e2e/shots/home")
     await expect(page.locator("[data-gravitre-ai-helper]")).toBeVisible({ timeout: 60_000 })
-    await openHelper(page)
-    await waitForRuntime(page)
+    await openFloating(page)
     const instance = (await readAiDebug(page))?.currentInstanceId
 
     await page.evaluate(() => {
@@ -65,12 +66,12 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     })
     await expect.poll(async () => (await readAiDebug(page))?.voicePresence).toBe("listening")
 
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await composer.fill("Search Northwind knowledge.")
     await composer.press("Enter")
     await expect.poll(async () => (await readAiDebug(page))?.streamStatus).toMatch(/submitted|streaming/)
 
-    await page.locator("[data-chat-window-control='expand']").click()
+    await windowControl(page, "expand")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("expanded")
     const after = await readAiDebug(page)
     expect(after?.currentInstanceId).toBe(instance)
@@ -106,7 +107,7 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     await page.goto("/e2e/shots/agent-chat")
     await waitForRuntime(page)
     await expect.poll(async () => (await readAiDebug(page))?.agentScopeId).toBe("agt_lead_triage")
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await composer.fill("What should I prioritize today?")
     await composer.press("Enter")
     await expect.poll(() => posts.length).toBe(1)
@@ -115,11 +116,11 @@ test.describe("UX Reset live proof — morph, voice/tools, AuthGate, agent strea
     await page.screenshot({ path: `${SHOTS}/agent-stream.png`, fullPage: true })
   })
 
-  test("I11 hub is six text links with no Training item", async ({ page }) => {
+  test("I11 hub is seven text links with no Training item", async ({ page }) => {
     await page.goto("/e2e/shots/intelligence")
     const hub = page.getByRole("navigation", { name: "Intelligence hub" })
     await expect(hub).toBeVisible({ timeout: 60_000 })
-    await expect(hub.getByRole("link")).toHaveCount(6)
+    await expect(hub.getByRole("link")).toHaveCount(7)
     await expect(hub.getByRole("link", { name: "Training" })).toHaveCount(0)
     await expect(hub.getByRole("link", { name: "Reports" })).toBeVisible()
     await expect(hub.getByRole("link", { name: "Model Studio" })).toHaveCount(0)

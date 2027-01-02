@@ -14,14 +14,8 @@ import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type UIMessage } from "ai"
 import useSWR, { useSWRConfig } from "swr"
 import {
-  ArrowUp,
-  Info,
-  Loader2,
-  MoreHorizontal,
   PanelLeft,
   PanelLeftClose,
-  PanelRight,
-  FolderOpen,
 } from "lucide-react"
 import { toast } from "@/components/agents/overlays/toast"
 import { cn } from "@/lib/utils"
@@ -50,27 +44,25 @@ import { stopChatTurn } from "@/lib/chat-stop"
 import { CONTINUE_AFTER_STOP_TEXT } from "@/lib/chat-continue"
 import dynamic from "next/dynamic"
 import { polishAssistantText } from "@/lib/plain-english"
-import {
-  CHAT_BUBBLE_BASE_CLASS,
-  CHAT_COMPOSER_CLASS,
-  CHAT_USER_BUBBLE_CLASS,
-} from "@/lib/chat-typography"
 import { endChatPerf, startChatPerf } from "@/lib/chat-performance"
 import { parseContextSources, type ContextSourcesSummary } from "@/lib/context-sources"
 import { isAiConversationRoute } from "@/lib/page-family"
-import { OrgContextPill } from "@/components/gravitre/assistant/org-context-pill"
 import { chatOnlyChoice, liveVoiceTurn } from "@/lib/voice-live-turn"
 import { buildConversationTranscript, mergeTranscriptWithLiveMessages } from "@/lib/conversation-transcript"
 import { uiMessageText } from "@/lib/chat-messages"
 import { messageCreatedAt } from "@/lib/chat-message-time"
-import {
-  GravitreAIConversationComposer,
-  GravitreAIConversationTranscript,
-} from "@/components/gravitre/ai-conversation-core"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { GravitreAIContextIndicator } from "@/components/gravitre/ai-context-indicator"
 import { useAiFullPageSlot } from "@/components/gravitre/ai-full-page-slot"
-import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { ChatWindowControls, ChatWindowHeader } from "@/components/gravitre/chat-window-controls"
+import {
+  ChatBody,
+  ChatToolItems,
+  chatRuntimeState,
+  useOrbHost,
+  type ChatSurfaceProps,
+  type ChatSurfaceTools,
+} from "@/app/(app)/ai/_components/chat-body"
 import { GravitreAIFloatBridge } from "@/app/(app)/ai/_components/ai-workspace-float-bridge"
 import { GravitreAIWorkspaceShellBridge } from "@/app/(app)/ai/_components/ai-workspace-shell-bridge"
 import { GravitreAIMobileSheetBridge } from "@/app/(app)/ai/_components/ai-mobile-sheet-bridge"
@@ -133,18 +125,11 @@ import {
   TaskSidePanel,
 } from "@/components/gravitre/assistant/task-side-panel"
 import { ConversationSidebar } from "@/components/gravitre/assistant/conversation-sidebar"
-import { ChatThemePicker } from "@/components/gravitre/assistant/chat-theme-picker"
-import { ChatSessionControls } from "@/components/gravitre/assistant/chat-session-controls"
+import { ThinkingRow } from "@/components/gravitre/agent-ui/thinking-row"
 import { useChatBackground } from "@/hooks/use-chat-background"
 import { Button } from "@/components/ui/button"
-import { TOUCH_ICON_BUTTON } from "@/lib/design-system"
 import { UserAccountAvatar } from "@/components/gravitre/user-account-avatar"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { usePreferredPersona } from "@/hooks/use-preferred-persona"
 import { DEFAULT_CHAT_PERSONA_KEY, resolveChatPersonaLabel } from "@/lib/chat-personas"
 import { useAsyncJob, type AgentJob } from "@/hooks/use-async-job"
@@ -162,14 +147,11 @@ import {
 } from "@/lib/operator-plan"
 import { AiExecuteResults } from "./ai-execute-results"
 import { AiFindResults } from "./ai-find-results"
-import { AiLanding } from "./ai-landing"
-import {
-  AI_VOICE_AGENT_DEFAULT,
-  AiVoiceAgentPicker,
-} from "./ai-voice-agent-picker"
+import { AI_VOICE_AGENT_DEFAULT, spokenVoiceChoices } from "@/lib/spoken-voice-choices"
+import { agentDisplayName } from "@/lib/agents-roster"
 import { voiceProfileIsConfigured } from "@/lib/voice-configure-gate"
 import { resolveVoiceAgentId, showVoiceAgentPicker } from "@/lib/voice-agent-scope"
-import { AI_EXAMPLE_PROMPTS, AI_MODES, getModeMeta, type ModeId } from "./ai-mode-config"
+import { getModeMeta, type ModeId } from "./ai-mode-config"
 import { ConnectedFilePickerDialog } from "./connected-file-picker-dialog"
 import type { ConnectedFileAttachment } from "@/lib/connected-files-api"
 import {
@@ -478,6 +460,20 @@ export function AiWorkspace({
   } | null>(null)
   const [contextExplanation, setContextExplanation] = useState<string | null>(null)
   const [contextSources, setContextSources] = useState<ContextSourcesSummary | null>(null)
+  const [followUps, setFollowUps] = useState<string[] | null>(null)
+  /** The server's id for the last answer. The browser's own id for it means nothing there. */
+  const [answerId, setAnswerId] = useState<string | null>(null)
+  const [goodAnswerFor, setGoodAnswerFor] = useState<string | null>(null)
+  /** What belongs to one answer never shows under another: a new question, another chat, a new chat. */
+  const clearLastAnswer = useCallback(() => {
+    setExplainability(null)
+    setContextExplanation(null)
+    setContextSources(null)
+    setFollowUps(null)
+    setAnswerId(null)
+  }, [])
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [orbHost, setOrbHost] = useOrbHost()
   const [executionGate, setExecutionGate] = useState<{
     confidence?: number
     can_proceed?: boolean
@@ -527,7 +523,6 @@ export function AiWorkspace({
   const [connectedFilePickerOpen, setConnectedFilePickerOpen] = useState(false)
   const [connectedFileAttachments, setConnectedFileAttachments] = useState<ConnectedFileAttachment[]>([])
 
-  const activeMode = useMemo(() => getModeMeta(mode), [mode])
 
   /**
    * Hosted files for the task side panel's Outputs section. Reuses the existing
@@ -718,6 +713,14 @@ export function AiWorkspace({
       void mutateConversations()
     },
     onData: (dataPart) => {
+      if (dataPart.type === "data-suggestions") {
+        const { suggestions } = (dataPart.data ?? {}) as { suggestions?: unknown }
+        const questions = Array.isArray(suggestions)
+          ? suggestions.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+          : []
+        setFollowUps(questions.length ? questions : null)
+        return
+      }
       if (dataPart.type !== "data-intelligence" || !dataPart.data || typeof dataPart.data !== "object") {
         return
       }
@@ -738,7 +741,9 @@ export function AiWorkspace({
         answerExplanation?: string
         userStatus?: { label?: string | null }
         connectedIntegrations?: string[]
+        messageId?: string | null
       }
+      if (typeof payload.messageId === "string" && payload.messageId) setAnswerId(payload.messageId)
       // Every data-intelligence frame carries these keys, null when that frame has
       // nothing to say. Treating null as "clear" let a turn's closing frames wipe
       // its own approval card and execution result, so actions looked like they
@@ -1633,10 +1638,22 @@ export function AiWorkspace({
       startChatPerf("total_response")
       startChatPerf("first_token")
       // AI SDK regenerate keeps the prompting user turn and replaces the assistant reply.
+      clearLastAnswer()
       void regenerate({ messageId: assistantMessageId })
     },
-    [messages, regenerate],
+    [clearLastAnswer, messages, regenerate],
   )
+
+  const handleGoodAnswer = useCallback(async () => {
+    if (!answerId) return
+    setGoodAnswerFor(answerId)
+    try {
+      await assistantApi.submitFeedback({ message_id: answerId, helpful: true })
+    } catch (error) {
+      setGoodAnswerFor(null)
+      toast.error(error instanceof ApiError ? error.message : "Couldn’t save that. Try again.")
+    }
+  }, [answerId])
 
   const handleSaveQuestion = useCallback(
     async (messageId: string, text: string) => {
@@ -1821,11 +1838,7 @@ export function AiWorkspace({
       setResearchCascade(null)
       setResearchProgressSteps([])
       setAgentStatusExplanation(null)
-      // "Why this answer?" belongs to one answer; a new question starts clean
-      // so the last turn's sources never show under the next reply.
-      setExplainability(null)
-      setContextExplanation(null)
-      setContextSources(null)
+      clearLastAnswer()
       await ensureConversation(effectivePrompt)
       const engine = await resolveEngine(effectivePrompt, mode)
       setInput("")
@@ -1883,6 +1896,43 @@ export function AiWorkspace({
     queueMicrotask(() => inputRef.current?.focus())
   }, [composerIntent, consumeComposerIntent, submitPrompt, voiceEntitled])
 
+  /** Ends what is running here and clears what belongs to this chat, before another one opens. */
+  const leaveConversation = useCallback(() => {
+    // A live voice session is bound to the conversation it started in: end it before
+    // switching, so a reply from the old thread is never spoken or shown in the new one.
+    stopVoiceForSwitchRef.current?.()
+
+    // Only a turn that is actually running needs a server-side Stop. Sending one
+    // on every switch left a stop flag behind that cancelled the next message
+    // in that conversation ("You stopped me before I finished that").
+    const switchingAwayFromLiveTurn =
+      sessionBusyRef.current ||
+      chatStatusRef.current === "submitted" ||
+      chatStatusRef.current === "streaming"
+    // Clear busy flags synchronously so apply/replace is never forced into merge.
+    sessionBusyRef.current = false
+    chatStatusRef.current = "ready"
+    setSessionBusy(false)
+    submitLockRef.current = false
+    if (switchingAwayFromLiveTurn) {
+      stopChatTurn({ conversationId: activeConversationIdRef.current, stopStream: stop })
+    } else {
+      stop()
+    }
+    setThreadRestoreStale(false)
+    setDialogueMode(null)
+    setPendingTask(null)
+    setExecutionResult(null)
+    setExecutionGate(null)
+    setTaskState(null)
+    setStrategicPlan(null)
+    setResearchCascade(null)
+    setResearchProgressSteps([])
+    setAgentStatusExplanation(null)
+    setAgentUserStatusLabel(null)
+    clearLastAnswer()
+  }, [clearLastAnswer, stop])
+
   const handleSelectConversation = useCallback(
     async (id: string) => {
       if (
@@ -1902,34 +1952,8 @@ export function AiWorkspace({
         return
       }
       setOrgReady(true)
-      // A live voice session is bound to the conversation it started in: end it before
-      // switching, so a reply from the old thread is never spoken or shown in the new one.
-      stopVoiceForSwitchRef.current?.()
-
-      // Only a turn that is actually running needs a server-side Stop. Sending one
-      // on every switch left a stop flag behind that cancelled the next message
-      // in that conversation ("You stopped me before I finished that").
-      const switchingAwayFromLiveTurn =
-        sessionBusyRef.current ||
-        chatStatusRef.current === "submitted" ||
-        chatStatusRef.current === "streaming"
-      // Clear busy flags synchronously so apply/replace is never forced into merge.
-      sessionBusyRef.current = false
-      chatStatusRef.current = "ready"
-      setSessionBusy(false)
-      submitLockRef.current = false
       setSidebarOpen(false)
-      if (switchingAwayFromLiveTurn) {
-        stopChatTurn({ conversationId: activeConversationIdRef.current, stopStream: stop })
-      } else {
-        stop()
-      }
-      setThreadRestoreStale(false)
-      setDialogueMode(null)
-      setPendingTask(null)
-      setExecutionResult(null)
-      setExecutionGate(null)
-      setTaskState(null)
+      leaveConversation()
       messagesLoadGenerationRef.current += 1
       const generation = messagesLoadGenerationRef.current
       messagesLoadResolvedRef.current = null
@@ -1961,12 +1985,11 @@ export function AiWorkspace({
 
       await loadConversationMessages(id, { force: true, silent: Boolean(cached?.length) })
     },
-    [applyConversationMessages, conversations, inlineTurns.length, loadConversationMessages, messages.length, messagesHydrated, resetExecuteJob, stop],
+    [applyConversationMessages, conversations, inlineTurns.length, loadConversationMessages, messages.length, messagesHydrated, resetExecuteJob, leaveConversation],
   )
 
   const handleNewConversation = useCallback(() => {
-    // A live voice session is bound to the conversation it started in.
-    stopVoiceForSwitchRef.current?.()
+    leaveConversation()
     messagesLoadGenerationRef.current += 1
     if (activeConversationId) clearCachedConversationMessages(activeConversationId)
     setMessages([])
@@ -1992,7 +2015,7 @@ export function AiWorkspace({
     submitLockRef.current = false
     inputRef.current?.focus()
     void mutateConversations()
-  }, [activeConversationId, mutateConversations, resetExecuteJob, setMessages])
+  }, [activeConversationId, leaveConversation, mutateConversations, resetExecuteJob, setMessages])
 
   const handleDeleteConversation = useCallback(
     async (id: string) => {
@@ -2558,7 +2581,6 @@ export function AiWorkspace({
 
   const hideInlineProgressPanel = shouldHideProgressPanel(researchProgressSteps, pendingTask)
 
-  const showComposer = !showLanding || Boolean(activeConversationId)
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey) return
@@ -2618,6 +2640,225 @@ export function AiWorkspace({
     />
   )
 
+  const spokenVoice = spokenVoiceChoices(voiceAgents, selectedVoiceAgent?.id ?? AI_VOICE_AGENT_DEFAULT)
+  const hasResearch =
+    Boolean(researchCascade) ||
+    researchProgressSteps.length > 0 ||
+    Boolean(strategicPlan?.goal) ||
+    Boolean(lifecycleStatusLabel(taskState))
+  const beforeThread =
+    !showLanding && hasResearch ? (
+      <>
+        <ResearchScopePrompt
+          cascade={researchCascade}
+          onSelectScope={(scope) => void handleResearchScopeSelect(scope)}
+          className="mb-4"
+        />
+        {!hideInlineProgressPanel ? (
+          <ResearchPlanPanel
+            cascade={researchCascade}
+            progressSteps={researchProgressSteps}
+            pendingTask={pendingTask}
+            strategicPlan={strategicPlan}
+            className="mb-4"
+          />
+        ) : strategicPlan?.goal || (researchCascade?.stage_progress?.length ?? 0) > 0 ? (
+          <ResearchPlanPanel
+            cascade={researchCascade}
+            progressSteps={[]}
+            pendingTask={pendingTask}
+            strategicPlan={strategicPlan}
+            className="mb-4"
+          />
+        ) : null}
+        <ResearchCascadePanel cascade={researchCascade} className="mb-4" />
+        {lifecycleStatusLabel(taskState) ? (
+          <p role="status" aria-live="polite" className="mb-3 text-sm text-muted-foreground">
+            {lifecycleStatusLabel(taskState)}
+          </p>
+        ) : null}
+      </>
+    ) : null
+  const afterThread =
+    conversationLoading && !sessionBusy && !isChatBusy ? (
+      <div className="space-y-4 py-4" role="status" aria-label="Opening the conversation">
+        <div className="ml-auto h-11 w-[min(420px,72%)] animate-pulse rounded-[20px] bg-muted motion-reduce:animate-none" />
+        <div className="h-24 w-full animate-pulse rounded-2xl bg-muted/60 motion-reduce:animate-none" />
+      </div>
+    ) : !showLanding && (threadRestoreStale || showEmptyThreadHint || inlineTurns.length > 0 || routing) ? (
+      <>
+        {!showLanding && !conversationLoading && threadRestoreStale ? (
+          <div className="gc-err" data-tone="amber">
+            <p className="font-medium text-foreground">Messages could not be restored</p>
+            <p className="mt-1 text-xs">
+              Its messages couldn’t be loaded. Send a new message to continue, or start fresh.
+            </p>
+            <button type="button" className="gc-btn mt-3" onClick={handleNewConversation}>
+              Start fresh
+            </button>
+          </div>
+        ) : null}
+        {!showLanding && !conversationLoading && showEmptyThreadHint ? (
+          <div className="py-8 text-center text-sm text-[color:var(--gc-muted)]">
+            <p className="font-medium text-foreground">This conversation is empty</p>
+            <p className="mt-1 text-xs">Send a message below to continue this thread.</p>
+          </div>
+        ) : null}
+        {!showLanding && !conversationLoading
+          ? inlineTurns.map((turn) => (
+          <div key={turn.id} className="space-y-4">
+            <div className="gc-turn" data-role="user">
+              <div className="gc-u">
+                <p className="whitespace-pre-wrap">{turn.prompt}</p>
+              </div>
+              <span className="gc-note">{getModeMeta(turn.engine).badge}</span>
+            </div>
+
+            {turn.engine === "execute" ? (
+              <AiExecuteResults
+                plan={turn.executePlan ?? null}
+                job={turn.executeJob ?? null}
+                isProcessing={turn.status === "running" && executeWorking}
+                error={turn.executeError ?? (turn.status === "running" ? executeHookError : null)}
+                sourcePrompt={turn.prompt}
+              />
+            ) : null}
+
+            {turn.engine === "find" ? (
+              <AiFindResults
+                results={turn.findResults ?? []}
+                suggestions={turn.findSuggestions ?? []}
+                isSearching={turn.status === "running"}
+                unfinished={Boolean(turn.findError)}
+                onSuggestionSelect={(query) => void submitPrompt(query)}
+              />
+            ) : null}
+
+            {turn.findError ? (
+              <p role="status" className={turn.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                {turn.findError}
+              </p>
+            ) : null}
+          </div>
+        ))
+          : null}
+        {routing ? <ThinkingRow label="Reading your request" active /> : null}
+      </>
+    ) : null
+
+  // Every window gets the same tools. Which ones show as buttons is the window's business.
+  const tools: ChatSurfaceTools = {
+    onNewChat: handleNewConversation,
+    onOpenHistory: () => {
+      choosePresentationMode("expanded")
+      setShellLeftCollapsed(false)
+    },
+    onEditResend: handleEditResend,
+    onCopyText: (text) => void handleCopyMessageText(text),
+    onCopyLink: (messageId) => void handleCopyMessageLink(messageId),
+    onSaveQuestion: (messageId, text) => void handleSaveQuestion(messageId, text),
+    followUps: isChatBusy || sessionBusy ? null : followUps,
+    onFollowUp: (text) => void submitPrompt(text),
+    onGoodAnswer: answerId ? () => void handleGoodAnswer() : undefined,
+    goodAnswer: goodAnswerFor === answerId ? "sent" : "idle",
+    attach: {
+      files: connectedFileAttachments.map((file) => ({
+        key: `${file.vendor}:${file.file_id}`,
+        name: file.name,
+        hint: file.web_link ? `${file.name}. Gravitre only reads it.` : file.name,
+      })),
+      onBrowse: () => setConnectedFilePickerOpen(true),
+      onRemove: (key) =>
+        setConnectedFileAttachments((prev) => prev.filter((file) => `${file.vendor}:${file.file_id}` !== key)),
+    },
+    session: {
+      name: agentScope?.name ? agentDisplayName(agentScope.name) : "Gravitre",
+      department: selectedDepartment,
+      onDepartmentChange: (value) => {
+        setSelectedDepartment(value)
+        setSelectedDepartmentInStorage(value)
+      },
+      persona: preferredPersona,
+      onPersonaChange: handlePersonaChange,
+      personaDisabled: !user,
+      chatMode,
+      onChatModeChange: setChatMode,
+      voice: voicePickerVisible
+        ? { ...spokenVoice, onChange: handleVoiceAgentChange, disabled: !user, loading: Boolean(user) && agentsLoading }
+        : null,
+    },
+    background: { value: chatBackground, onChange: setChatBackground },
+    extras: (
+      <VoiceMicSettingsPopover
+        voiceStatus={voiceDuplex.voiceStatus || voiceStatusSnapshot}
+        selectedDeviceId={micDeviceId}
+        onDeviceChange={setMicDeviceId}
+        profileOverride={micProfileOverride}
+        onProfileChange={setMicProfileOverride}
+        liveLevels={voiceDuplex.liveMicLevels}
+        effectiveSettings={voiceDuplex.micEffective}
+      />
+    ),
+    beforeThread,
+    afterThread,
+  }
+
+  const chat: ChatSurfaceProps = {
+    messages,
+    showWaiting: showWaitingForReply && !conversationLoading,
+    isStreaming: isStreaming || isChatBusy,
+    status,
+    isBusy: sessionBusy || isChatBusy,
+    agentStatusLabel,
+    explainability,
+    contextExplanation,
+    contextSources,
+    dialogueMode,
+    executionResult: lifecycleExecutionResult,
+    pendingTask,
+    confirmExecuting,
+    onConfirmExecution: () => void handleConfirmExecution(),
+    onRejectExecution: handleRejectExecution,
+    onModifyExecution: handleModifyExecution,
+    canApprove: canApproveWrites,
+    conversationId: activeConversationId,
+    conversationTitle,
+    onRegenerate: handleRegenerateAssistant,
+    assistantLabel,
+    waitingLabel: agentStatusLabel,
+    canContinueAfterStop: canContinueAfterStop && !isChatBusy,
+    onContinueAfterStop: handleContinueAfterStop,
+    input,
+    onInputChange: setInput,
+    onSubmit: () => void submitPrompt(input),
+    canSubmit: Boolean(input.trim() || connectedFileAttachments.length > 0) && !routing && !isChatBusy,
+    disabled: routing || isChatBusy,
+    composerIsStreaming: isStreaming || ttsSpeaking || voiceDuplex.presence === "thinking",
+    onStop: () => {
+      void voiceDuplex.bargeIn()
+      voiceDuplex.stop()
+      abortChatTurn()
+      stopAgentVoice()
+      setDuplexVoiceError(undefined)
+    },
+    voiceEntitled,
+    placeholder: modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre anything",
+    inputRef,
+    onKeyDown,
+    voice: surfaceVoiceProps,
+    tools,
+  }
+
+  const chatState = chatRuntimeState(chat)
+  const filePicker = (
+    <ConnectedFilePickerDialog
+      open={connectedFilePickerOpen}
+      onOpenChange={setConnectedFilePickerOpen}
+      selected={connectedFileAttachments}
+      onConfirm={(files) => setConnectedFileAttachments(files)}
+    />
+  )
+
   if (GRAVITRE_AI_FLOAT_ENABLED && floatWorkspaceOpen) {
     const presence = deriveGravitreHelperPresence({ conversation, approval, voice })
     // Was: setPresentationMode("expanded") then close. That overwrote the mode
@@ -2626,235 +2867,109 @@ export function AiWorkspace({
     const closeToHelper = minimizeToHelper
 
     // Phase 4 — mobile gets the vaul-based sheet instead of the desktop
-    // drag-window/3-panel shells, at every presentationMode value (float/
-    // expanded/fullscreen all map onto sheet snap points — see
-    // ai-mobile-sheet.tsx's file header). Checked first, ahead of the
-    // desktop expanded/fullscreen branch below, so resizing across the
-    // `md` breakpoint while the workspace is open swaps shells live.
+    // windows, at every presentationMode value (float/expanded/fullscreen all
+    // map onto sheet snap points — see ai-mobile-sheet.tsx's file header).
+    // Checked first, so resizing across the `md` breakpoint while the
+    // workspace is open swaps shells live.
     if (isMobileWorkspaceViewport) {
       const legacyMode = toLegacyPresentationMode(presentationMode)
       const mobileMode: GravitreAIMobileSheetMode = legacyMode === "helper" ? "float" : legacyMode
       return (
-        <GravitreAIMobileSheetBridge
-          mode={mobileMode}
-          presence={presence}
-          onModeChange={(mode) => choosePresentationMode(mode)}
-          onClose={closeToHelper}
-          messages={messages}
-          showWaiting={showWaitingForReply && !conversationLoading}
-          isStreaming={isStreaming || isChatBusy}
-          status={status}
-          isBusy={sessionBusy || isChatBusy}
-          agentStatusLabel={agentStatusLabel}
-          explainability={explainability}
-          contextExplanation={contextExplanation}
-          contextSources={contextSources}
-          dialogueMode={dialogueMode}
-          executionResult={lifecycleExecutionResult}
-          pendingTask={pendingTask}
-          progressSteps={researchProgressSteps}
-          confirmExecuting={confirmExecuting}
-          onConfirmExecution={() => void handleConfirmExecution()}
-          onRejectExecution={handleRejectExecution}
-          onModifyExecution={handleModifyExecution}
-          canApprove={canApproveWrites}
-          conversationId={activeConversationId}
-          conversationTitle={conversationTitle}
-          onRegenerate={handleRegenerateAssistant}
-          assistantLabel={assistantLabel}
-          waitingLabel={agentStatusLabel}
-          canContinueAfterStop={canContinueAfterStop && !isChatBusy}
-          onContinueAfterStop={handleContinueAfterStop}
-          input={input}
-          onInputChange={setInput}
-          onSubmit={() => void submitPrompt(input)}
-          canSubmit={Boolean(input.trim()) && !routing && !isChatBusy}
-          disabled={routing || isChatBusy}
-          composerIsStreaming={isStreaming || ttsSpeaking || voiceDuplex.presence === "thinking"}
-          onStop={() => {
-            void voiceDuplex.bargeIn()
-            voiceDuplex.stop()
-            abortChatTurn()
-            stopAgentVoice()
-            setDuplexVoiceError(undefined)
-          }}
-          voiceEntitled={voiceEntitled}
-          placeholder={
-            modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
-          }
-          inputRef={inputRef}
-          onKeyDown={onKeyDown}
-          voice={surfaceVoiceProps}
-          historyPanel={conversationSidebar}
-          onOpenHistory={() => {
-            setActivityRailOpen(false)
-            setSidebarOpen(true)
-          }}
-        />
+        <>
+          <GravitreAIMobileSheetBridge
+            {...chat}
+            mode={mobileMode}
+            presence={presence}
+            onModeChange={(mode) => choosePresentationMode(mode)}
+            onClose={closeToHelper}
+            progressSteps={researchProgressSteps}
+            historyPanel={conversationSidebar}
+            onOpenHistory={() => {
+              setActivityRailOpen(false)
+              setSidebarOpen(true)
+            }}
+          />
+          {filePicker}
+        </>
       )
     }
 
-    const useDesktopShell =
-      presentationMode === "expanded" || presentationMode === "fullscreen"
-
     return (
       <>
-        {useDesktopShell ? (
-        <GravitreAIWorkspaceShellBridge
-          key="gravitre-ai-shell"
-          mode={presentationMode}
-          presence={presence}
-          onMinimizeToFloat={() => choosePresentationMode("float")}
-          onEnterFullscreen={() => choosePresentationMode("fullscreen")}
-          onExitFullscreen={() => choosePresentationMode("expanded")}
-          onClose={closeToHelper}
-          leftCollapsed={shellLeftCollapsed}
-          onToggleLeft={() => setShellLeftCollapsed((v) => !v)}
-          leftPanelProps={{
-            conversations,
-            activeConversationId,
-            onSelect: (id) => void handleSelectConversation(id),
-            onNew: handleNewConversation,
-            onDelete: (id) => void handleDeleteConversation(id),
-            onArchive: (id) => void handleArchiveConversation(id),
-            onUnarchive: (id) => void handleUnarchiveConversation(id),
-            onPin: (id) => void handlePinConversation(id),
-            onUnpin: (id) => void handleUnpinConversation(id),
-            onRename: (id, title) => void handleRenameConversation(id, title),
-            onBulkDelete: (ids) => void handleBulkDeleteConversations(ids),
-            isOpen: !shellLeftCollapsed,
-            onToggle: () => setShellLeftCollapsed((v) => !v),
-            isLoading: showConversationsSkeleton,
-            loadError: showConversationsError ? conversationsError : undefined,
-            onRetry: () => void mutateConversations(),
-            searchQuery: historySearch,
-            onSearchQueryChange: setHistorySearch,
-          }}
-          rightCollapsed={shellRightCollapsed}
-          onToggleRight={() => setShellRightCollapsed((v) => !v)}
-          rightPanelProps={{
-            conversationId: activeConversationId,
-            progressSteps: researchProgressSteps,
-            pendingTask,
-            contextExplanation,
-            hostedFiles: taskPanelHostedFiles,
-            advisorBrief,
-          }}
-          liveActivityOpen={activityRailOpen}
-          onToggleLiveActivity={() => setActivityRailOpen((v) => !v)}
-          messages={messages}
-          showWaiting={showWaitingForReply && !conversationLoading}
-          isStreaming={isStreaming || isChatBusy}
-          status={status}
-          isBusy={sessionBusy || isChatBusy}
-          agentStatusLabel={agentStatusLabel}
-          explainability={explainability}
-          contextExplanation={contextExplanation}
-          contextSources={contextSources}
-          dialogueMode={dialogueMode}
-          executionResult={lifecycleExecutionResult}
-          pendingTask={pendingTask}
-          confirmExecuting={confirmExecuting}
-          onConfirmExecution={() => void handleConfirmExecution()}
-          onRejectExecution={handleRejectExecution}
-          onModifyExecution={handleModifyExecution}
-          canApprove={canApproveWrites}
-          conversationId={activeConversationId}
-          conversationTitle={conversationTitle}
-          onRegenerate={handleRegenerateAssistant}
-          assistantLabel={assistantLabel}
-          waitingLabel={agentStatusLabel}
-          canContinueAfterStop={canContinueAfterStop && !isChatBusy}
-          onContinueAfterStop={handleContinueAfterStop}
-          input={input}
-          onInputChange={setInput}
-          onSubmit={() => void submitPrompt(input)}
-          canSubmit={Boolean(input.trim()) && !routing && !isChatBusy}
-          disabled={routing || isChatBusy}
-          composerIsStreaming={isStreaming || ttsSpeaking || voiceDuplex.presence === "thinking"}
-          onStop={() => {
-            void voiceDuplex.bargeIn()
-            voiceDuplex.stop()
-            abortChatTurn()
-            stopAgentVoice()
-            setDuplexVoiceError(undefined)
-          }}
-          voiceEntitled={voiceEntitled}
-          placeholder={
-            modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
-          }
-          inputRef={inputRef}
-          onKeyDown={onKeyDown}
-          voice={surfaceVoiceProps}
-        />
+        {presentationMode === "expanded" || presentationMode === "fullscreen" ? (
+          <GravitreAIWorkspaceShellBridge
+            key="gravitre-ai-shell"
+            {...chat}
+            mode={presentationMode}
+            presence={presence}
+            onMinimizeToFloat={() => choosePresentationMode("float")}
+            onEnterFullscreen={() => choosePresentationMode("fullscreen")}
+            onExitFullscreen={() => choosePresentationMode("expanded")}
+            onClose={closeToHelper}
+            leftCollapsed={shellLeftCollapsed}
+            onToggleLeft={() => setShellLeftCollapsed((v) => !v)}
+            leftPanelProps={{
+              conversations,
+              activeConversationId,
+              onSelect: (id) => void handleSelectConversation(id),
+              onNew: handleNewConversation,
+              onDelete: (id) => void handleDeleteConversation(id),
+              onArchive: (id) => void handleArchiveConversation(id),
+              onUnarchive: (id) => void handleUnarchiveConversation(id),
+              onPin: (id) => void handlePinConversation(id),
+              onUnpin: (id) => void handleUnpinConversation(id),
+              onRename: (id, title) => void handleRenameConversation(id, title),
+              onBulkDelete: (ids) => void handleBulkDeleteConversations(ids),
+              isOpen: !shellLeftCollapsed,
+              onToggle: () => setShellLeftCollapsed((v) => !v),
+              isLoading: showConversationsSkeleton,
+              loadError: showConversationsError ? conversationsError : undefined,
+              onRetry: () => void mutateConversations(),
+              searchQuery: historySearch,
+              onSearchQueryChange: setHistorySearch,
+            }}
+            rightCollapsed={shellRightCollapsed}
+            onToggleRight={() => setShellRightCollapsed((v) => !v)}
+            rightPanelProps={{
+              conversationId: activeConversationId,
+              progressSteps: researchProgressSteps,
+              pendingTask,
+              contextExplanation,
+              hostedFiles: taskPanelHostedFiles,
+              advisorBrief,
+            }}
+            liveActivityOpen={activityRailOpen}
+            onToggleLiveActivity={() => setActivityRailOpen((v) => !v)}
+          />
         ) : (
-      <GravitreAIFloatBridge
-        key="gravitre-ai-float"
-        presence={presence}
-        onClose={closeToHelper}
-        onExpand={() => choosePresentationMode("expanded")}
-        onEnterFullscreen={() => choosePresentationMode("fullscreen")}
-        messages={messages}
-        showWaiting={showWaitingForReply && !conversationLoading}
-        isStreaming={isStreaming || isChatBusy}
-        status={status}
-        isBusy={sessionBusy || isChatBusy}
-        agentStatusLabel={agentStatusLabel}
-        explainability={explainability}
-        contextExplanation={contextExplanation}
-        contextSources={contextSources}
-        dialogueMode={dialogueMode}
-        executionResult={lifecycleExecutionResult}
-        pendingTask={pendingTask}
-        confirmExecuting={confirmExecuting}
-        onConfirmExecution={() => void handleConfirmExecution()}
-        onRejectExecution={handleRejectExecution}
-        onModifyExecution={handleModifyExecution}
-        canApprove={canApproveWrites}
-        conversationId={activeConversationId}
-        conversationTitle={conversationTitle}
-        onRegenerate={handleRegenerateAssistant}
-        assistantLabel={assistantLabel}
-        waitingLabel={agentStatusLabel}
-        canContinueAfterStop={canContinueAfterStop && !isChatBusy}
-        onContinueAfterStop={handleContinueAfterStop}
-        input={input}
-        onInputChange={setInput}
-        onSubmit={() => void submitPrompt(input)}
-        canSubmit={Boolean(input.trim()) && !routing && !isChatBusy}
-        disabled={routing || isChatBusy}
-        composerIsStreaming={isStreaming || ttsSpeaking || voiceDuplex.presence === "thinking"}
-        onStop={() => {
-          void voiceDuplex.bargeIn()
-          voiceDuplex.stop()
-          abortChatTurn()
-          stopAgentVoice()
-          setDuplexVoiceError(undefined)
-        }}
-        voiceEntitled={voiceEntitled}
-        placeholder={
-          modality === "voice" ? "Voice is on. Speak to Gravitre" : "Ask Gravitre"
-        }
-        inputRef={inputRef}
-        onKeyDown={onKeyDown}
-        voice={surfaceVoiceProps}
-      />
+          <GravitreAIFloatBridge
+            key="gravitre-ai-float"
+            {...chat}
+            presence={presence}
+            onClose={closeToHelper}
+            onExpand={() => choosePresentationMode("expanded")}
+            onEnterFullscreen={() => choosePresentationMode("fullscreen")}
+          />
         )}
+        {filePicker}
       </>
     )
   }
 
+  // The page itself, when no window is open over it.
+  const showSteps = shouldShowTaskSidePanel(researchProgressSteps, pendingTask)
   const fullPageLayout = (
     <div className="flex h-full min-h-0 flex-1">
       {conversationSidebar}
-
-      <div className="ai-surface-shell ai-chat-surface flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="shrink-0 border-b border-[color:var(--chat-surface-border)] bg-[color:var(--chat-surface)]">
-          {/* Primary header — handoff 5a/5b (desktop) / 4* top row (mobile) */}
-          <div className="flex h-12 items-center gap-2.5 px-3.5 sm:h-[46px]">
-            <Button
-              variant="ghost"
-              size="icon"
+      <div className="gc gc-win min-h-0 min-w-0 flex-1">
+        <ChatWindowHeader
+          title={conversationTitle}
+          accessory={<GravitreAIContextIndicator />}
+          leading={
+            <button
+              type="button"
+              className="gc-ico -ml-2"
+              aria-label={sidebarOpen ? "Hide history" : "Show history"}
               onClick={() => {
                 setSidebarOpen((open) => {
                   const next = !open
@@ -2862,109 +2977,25 @@ export function AiWorkspace({
                   return next
                 })
               }}
-              className={cn(TOUCH_ICON_BUTTON, "shrink-0 text-[color:var(--chat-surface-muted)]")}
-              aria-label={sidebarOpen ? "Hide history" : "Show history"}
             >
-              {sidebarOpen ? <PanelLeftClose /> : <PanelLeft />}
-            </Button>
-
-            <div className="min-w-0 shrink">
-              <p className="truncate text-[15px] font-bold sm:text-sm">Chat</p>
-              <GravitreAIContextIndicator />
-            </div>
-
-            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+              {sidebarOpen ? <PanelLeftClose aria-hidden /> : <PanelLeft aria-hidden />}
+            </button>
+          }
+          controls={
+            <>
               <ChatWindowControls
                 surface="embedded"
+                onNewChat={handleNewConversation}
                 handlers={{
                   openAsFloat: () => {
                     choosePresentationMode("float")
                     setFloatWorkspaceOpen(true)
                   },
                 }}
-              />
-              {/* Desktop chrome */}
-              <ChatThemePicker
-                value={chatBackground}
-                onChange={setChatBackground}
-                className={cn(TOUCH_ICON_BUTTON, "hidden sm:inline-flex")}
-              />
-              <a
-                href="/ai/help/control"
-                className={cn(
-                  TOUCH_ICON_BUTTON,
-                  "hidden items-center justify-center rounded-full border border-[color:var(--chat-surface-border)] text-[color:var(--chat-surface-muted)] hover:bg-foreground/[0.04] hover:text-foreground sm:inline-flex",
-                )}
-                title="How Gravitre keeps you in control"
-                aria-label="How Gravitre keeps you in control"
-              >
-                <Info />
-              </a>
-
-              <div className="hidden sm:block">
-                <ChatSessionControls
-                  department={selectedDepartment}
-                  onDepartmentChange={(value) => {
-                    setSelectedDepartment(value)
-                    setSelectedDepartmentInStorage(value)
-                  }}
-                  persona={preferredPersona}
-                  onPersonaChange={handlePersonaChange}
-                  personaDisabled={!user}
-                  chatMode={chatMode}
-                  onChatModeChange={setChatMode}
-                />
-              </div>
-
-              {voicePickerVisible ? (
-                <AiVoiceAgentPicker
-                  agents={voiceAgents}
-                  value={selectedVoiceAgent?.id ?? AI_VOICE_AGENT_DEFAULT}
-                  onChange={handleVoiceAgentChange}
-                  disabled={!user}
-                  loading={Boolean(user) && agentsLoading}
-                  className="hidden h-8 gap-1 px-2.5 text-[11px] sm:inline-flex"
-                />
-              ) : null}
-
-              <Button
-                variant="ghost"
-                size="icon"
-                className={cn(
-                  TOUCH_ICON_BUTTON,
-                  "hidden shrink-0 text-muted-foreground sm:inline-flex",
-                )}
-                aria-label={activityRailOpen ? "Hide activity panel" : "Show activity panel"}
-                onClick={() => {
-                  setActivityRailOpen((open) => {
-                    const next = !open
-                    if (next) setSidebarOpen(false)
-                    return next
-                  })
-                }}
-              >
-                <PanelRight className={cn(activityRailOpen && "text-primary")} />
-              </Button>
-
-              {/* Mobile overflow — theme / help / activity */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(TOUCH_ICON_BUTTON, "shrink-0 text-muted-foreground sm:hidden")}
-                    aria-label="More chat options"
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="z-[70] w-52">
-                  <DropdownMenuItem asChild>
-                    <a href="/ai/help/control">How control works</a>
-                  </DropdownMenuItem>
-                  {!showLanding ? (
+                menu={
+                  <>
                     <DropdownMenuItem
-                      onClick={() => {
+                      onSelect={() => {
                         setActivityRailOpen((open) => {
                           const next = !open
                           if (next) setSidebarOpen(false)
@@ -2972,364 +3003,51 @@ export function AiWorkspace({
                         })
                       }}
                     >
-                      {activityRailOpen ? "Hide activity" : "Show activity"}
+                      {activityRailOpen ? "Hide live activity" : "Show live activity"}
                     </DropdownMenuItem>
-                  ) : null}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <div className="sm:hidden">
-                <UserAccountAvatar useCurrentUser size="sm" className="h-8 w-8" />
-              </div>
-            </div>
-          </div>
-
-          {/* Mobile session chips — handoff 4* second row (Modes / Tuners) */}
-          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[color:var(--chat-surface-border)] px-3 py-2 sm:hidden">
-            <ChatSessionControls
-              department={selectedDepartment}
-              onDepartmentChange={(value) => {
-                setSelectedDepartment(value)
-                setSelectedDepartmentInStorage(value)
-              }}
-              persona={preferredPersona}
-              onPersonaChange={handlePersonaChange}
-              personaDisabled={!user}
-              chatMode={chatMode}
-              onChatModeChange={setChatMode}
-            />
-            {voicePickerVisible ? (
-              <AiVoiceAgentPicker
-                agents={voiceAgents}
-                value={selectedVoiceAgent?.id ?? AI_VOICE_AGENT_DEFAULT}
-                onChange={handleVoiceAgentChange}
-                disabled={!user}
-                loading={Boolean(user) && agentsLoading}
-                className="h-8 shrink-0 px-2.5 text-[11px]"
-              />
-            ) : null}
-            <div className="ml-auto shrink-0">
-              <ChatThemePicker
-                value={chatBackground}
-                onChange={setChatBackground}
-                className={TOUCH_ICON_BUTTON}
-              />
-            </div>
-          </div>
-        </div>
-
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div
-          className="ai-chat-canvas min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 md:px-5 md:py-4"
-          data-chat-bg={chatBackground}
-        >
-          <div className="ai-chat-canvas-inner mx-auto w-full max-w-[920px]">
-            {showLanding ? (
-              <AiLanding
-                mode={mode}
-                onModeChange={setMode}
-                input={input}
-                onInputChange={setInput}
-                routing={routing}
-                routedTo={routedTo}
-                onSubmit={() => void submitPrompt(input)}
-                onExampleSelect={(text) => void submitPrompt(text)}
-                modality={modality}
-                onModalityChange={handleModalityChange}
-                voiceEntitled={voiceEntitled}
-                voiceUnavailableReason={voiceUnavailableReason}
-                duplex={duplexControls}
-              />
-            ) : null}
-            {/* What org context the next reply can draw on (documented in concepts/assistant). */}
-            <OrgContextPill enabled={showLanding} />
-
-            {conversationLoading && !sessionBusy && !isChatBusy ? (
-              <div className="space-y-4 py-4">
-                <div className="flex justify-end">
-                  <div className="h-12 w-[min(420px,72%)] animate-pulse rounded-2xl bg-primary/20" />
-                </div>
-                <div className="flex items-start gap-3">
-                  <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" />
-                  <div className="h-24 w-[min(560px,88%)] animate-pulse rounded-2xl bg-muted/60" />
-                </div>
-              </div>
-            ) : null}
-
-            {!showLanding ? (
-              <div className="flex items-start gap-4">
-                <div className="min-w-0 flex-1">
-                  <ResearchScopePrompt
-                    cascade={researchCascade}
-                    onSelectScope={(scope) => void handleResearchScopeSelect(scope)}
-                    className="mb-4"
-                  />
-                  {!hideInlineProgressPanel ? (
-                    <ResearchPlanPanel
-                      cascade={researchCascade}
-                      progressSteps={researchProgressSteps}
-                      pendingTask={pendingTask}
-                      strategicPlan={strategicPlan}
-                      className="mb-4"
-                    />
-                  ) : strategicPlan?.goal || (researchCascade?.stage_progress?.length ?? 0) > 0 ? (
-                    <ResearchPlanPanel
-                      cascade={researchCascade}
-                      progressSteps={[]}
-                      pendingTask={pendingTask}
-                      strategicPlan={strategicPlan}
-                      className="mb-4"
-                    />
-                  ) : null}
-                  <ResearchCascadePanel cascade={researchCascade} className="mb-4" />
-                  {lifecycleStatusLabel(taskState) ? (
-                    <p role="status" aria-live="polite" className="mb-3 text-sm text-muted-foreground">
-                      {lifecycleStatusLabel(taskState)}
-                    </p>
-                  ) : null}
-                  <GravitreAIConversationTranscript
-                    routeKey="/ai"
-                    messages={messages}
-                    showWaiting={showWaitingForReply && !conversationLoading}
-                    isStreaming={isStreaming || isChatBusy}
-                    status={status}
-                    isBusy={sessionBusy || isChatBusy}
-                    agentStatusLabel={agentStatusLabel}
-                    explainability={explainability}
-                    contextExplanation={contextExplanation}
-                    contextSources={contextSources}
-                    dialogueMode={dialogueMode}
-                    executionResult={lifecycleExecutionResult}
-                    pendingTask={pendingTask}
-                    confirmExecuting={confirmExecuting}
-                    onConfirmExecution={() => void handleConfirmExecution()}
-                    onRejectExecution={handleRejectExecution}
-                    onModifyExecution={handleModifyExecution}
-                    canApprove={canApproveWrites}
-                    onEditResend={handleEditResend}
-                    conversationId={activeConversationId}
-                    conversationTitle={conversationTitle}
-                    onCopyText={(text) => void handleCopyMessageText(text)}
-                    onCopyLink={(messageId) => void handleCopyMessageLink(messageId)}
-                    onRegenerate={handleRegenerateAssistant}
-                    onSaveQuestion={(messageId, text) => void handleSaveQuestion(messageId, text)}
-                    assistantLabel={assistantLabel}
-                    waitingLabel={agentStatusLabel}
-                    canContinueAfterStop={canContinueAfterStop && !isChatBusy}
-                    onContinueAfterStop={handleContinueAfterStop}
-                  />
-                </div>
-                {shouldShowTaskSidePanel(researchProgressSteps, pendingTask) ? (
-                  <TaskSidePanel
-                    conversationId={activeConversationId}
-                    progressSteps={researchProgressSteps}
-                    pendingTask={pendingTask}
-                    contextExplanation={contextExplanation}
-                    hostedFiles={taskPanelHostedFiles}
-                    className="sticky top-2 hidden lg:flex"
-                  />
-                ) : null}
-              </div>
-            ) : null}
-
-            {!showLanding && !conversationLoading && threadRestoreStale ? (
-              <div className="rounded-xl border border-dashed border-warning/30 bg-warning/5 px-4 py-8 text-center text-sm text-muted-foreground">
-                <p className="font-medium text-foreground">Messages could not be restored</p>
-                <p className="mt-1 text-xs">
-                  Its messages couldn’t be loaded. Send a new message to continue, or start fresh.
-                </p>
-                <Button variant="outline" size="sm" className="mt-4" onClick={handleNewConversation}>
-                  Start fresh
-                </Button>
-              </div>
-            ) : null}
-
-            {!showLanding && !conversationLoading && showEmptyThreadHint ? (
-              <div className="rounded-[var(--np-radius-lg)] border border-dashed border-divide bg-[color:var(--g-surface-2)] px-4 py-8 text-center text-sm text-muted-foreground">
-                <p className="font-medium text-foreground">This conversation is empty</p>
-                <p className="mt-1 text-xs">Send a message below to continue this thread.</p>
-              </div>
-            ) : null}
-
-            {!showLanding && !conversationLoading
-              ? inlineTurns.map((turn) => (
-              <div key={turn.id} className="space-y-4">
-                <div className="flex justify-end">
-                  <div className={cn("max-w-[min(720px,92%)]", CHAT_BUBBLE_BASE_CLASS, CHAT_USER_BUBBLE_CLASS)}>
-                    <p className="whitespace-pre-wrap">{turn.prompt}</p>
-                    <p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-                      {getModeMeta(turn.engine).badge}
-                    </p>
-                  </div>
-                </div>
-
-                {turn.engine === "execute" ? (
-                  <AiExecuteResults
-                    plan={turn.executePlan ?? null}
-                    job={turn.executeJob ?? null}
-                    isProcessing={turn.status === "running" && executeWorking}
-                    error={turn.executeError ?? (turn.status === "running" ? executeHookError : null)}
-                    sourcePrompt={turn.prompt}
-                  />
-                ) : null}
-
-                {turn.engine === "find" ? (
-                  <AiFindResults
-                    results={turn.findResults ?? []}
-                    suggestions={turn.findSuggestions ?? []}
-                    isSearching={turn.status === "running"}
-                    unfinished={Boolean(turn.findError)}
-                    onSuggestionSelect={(query) => void submitPrompt(query)}
-                  />
-                ) : null}
-
-                {turn.findError ? (
-                  <p role="status" className={turn.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-                    {turn.findError}
-                  </p>
-                ) : null}
-              </div>
-            ))
-              : null}
-
-            {routing ? (
-              <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Reading your request
-              </div>
-            ) : null}
-
-            <div ref={messagesEndRef} />
-          </div>
-        </div>
-
-        {showComposer ? (
-        <div className="shrink-0 border-t border-[color:var(--chat-surface-border)] bg-[color:var(--chat-surface)] px-3 py-2 md:px-5 md:py-3">
-          <div className="mx-auto w-full max-w-[920px]">
-            {!showLanding && messages.length === 0 && inlineTurns.length === 0 && !isChatBusy ? (
-              <div className="mb-3 flex flex-wrap justify-center gap-2">
-                {AI_EXAMPLE_PROMPTS.slice(0, 4).map((example) => (
-                  <button
-                    key={example.text}
-                    type="button"
-                    onClick={() => void submitPrompt(example.text)}
-                    className="px-1 py-1 text-center text-xs text-[color:var(--chat-surface-muted)] hover:text-foreground hover:underline"
-                  >
-                    {example.text}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <form
-              onSubmit={(event) => {
-                event.preventDefault()
-                void submitPrompt(input)
-              }}
-            >
-              {connectedFileAttachments.length > 0 ? (
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {connectedFileAttachments.map((file) => (
-                    <span
-                      key={`${file.vendor}-${file.file_id}`}
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--np-radius-md)] border border-[color:var(--g-brand-border)] bg-[color:var(--g-surface-1)] px-2.5 py-1 text-xs shadow-[var(--np-shadow)]"
-                      title={
-                        file.web_link
-                          ? `${file.name}. Gravitre only reads it.`
-                          : file.name
-                      }
-                    >
-                      <FolderOpen className="h-3 w-3 shrink-0 text-[color:var(--g-brand)]" />
-                      <span className="truncate">{file.name}</span>
-                      <button
-                        type="button"
-                        className="text-[color:var(--chat-surface-muted)] hover:text-foreground"
-                        aria-label={`Remove ${file.name}`}
-                        onClick={() =>
-                          setConnectedFileAttachments((prev) =>
-                            prev.filter((f) => !(f.vendor === file.vendor && f.file_id === file.file_id)),
-                          )
-                        }
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {/* SHARED_CHAT_COMPOSER_CONTROLS — in-input waveform + Browse + send. */}
-              <GravitreAIConversationComposer
-                modality={modality}
-                onModalityChange={handleModalityChange}
-                voiceEntitled={voiceEntitled}
-                unavailableReason={voiceUnavailableReason}
-                input={input}
-                onInputChange={setInput}
-                inputRef={inputRef}
-                onKeyDown={onKeyDown}
-                placeholder={
-                  modality === "voice"
-                    ? "Voice is on. Speak to Gravitre"
-                    : "Ask Gravitre"
-                }
-                textareaClassName={CHAT_COMPOSER_CLASS}
-                disabled={routing || isChatBusy}
-                isStreaming={isStreaming || ttsSpeaking || voiceDuplex.presence === "thinking"}
-                ttsSpeaking={ttsSpeaking || voiceDuplex.presence === "speaking"}
-                onStop={() => {
-                  void voiceDuplex.bargeIn()
-                  voiceDuplex.stop()
-                  abortChatTurn()
-                  stopAgentVoice()
-                  setDuplexVoiceError(undefined)
-                }}
-                canSubmit={Boolean(input.trim() || connectedFileAttachments.length > 0) && !routing && !isChatBusy}
-                showSubmit
-                onMicStatusChange={setMicStatus}
-                voicePresence={voicePresence}
-                voiceBilling={voiceBilling}
-                voicePresenceDetail={voicePresenceDetail}
-                onClearVoiceError={() => {
-                  setDuplexVoiceError(undefined)
-                  clearVoiceErrors()
-                }}
-                agentLabel={assistantLabel}
-                activityLabel={agentStatusLabel}
-                duplex={duplexControls}
-                onVoiceInputError={(message) => {
-                  if (!message) return
-                  setDuplexVoiceError(message)
-                  toast.error(message)
-                }}
-                trailingExtras={
-                  <>
-                    <VoiceMicSettingsPopover
-                      voiceStatus={voiceDuplex.voiceStatus || voiceStatusSnapshot}
-                      selectedDeviceId={micDeviceId}
-                      onDeviceChange={setMicDeviceId}
-                      profileOverride={micProfileOverride}
-                      onProfileChange={setMicProfileOverride}
-                      liveLevels={voiceDuplex.liveMicLevels}
-                      effectiveSettings={voiceDuplex.micEffective}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="mb-0.5 hidden h-8 w-8 shrink-0 rounded-full text-[color:var(--chat-surface-muted)] hover:bg-muted/60 hover:text-foreground sm:inline-flex"
-                      disabled={routing || isChatBusy}
-                      title="Browse your connected files. Gravitre only reads them."
-                      aria-label="Browse files"
-                      onClick={() => setConnectedFilePickerOpen(true)}
-                    >
-                      <FolderOpen className="h-4 w-4" />
-                    </Button>
+                    <ChatToolItems tools={tools} state={chatState} onDetails={() => setDetailsOpen(true)} />
                   </>
                 }
               />
-            </form>
-          </div>
-        </div>
-        ) : null}
+              <span className="sm:hidden">
+                <UserAccountAvatar useCurrentUser size="sm" className="h-8 w-8" />
+              </span>
+            </>
+          }
+        />
+        <div ref={setOrbHost} className="relative flex min-h-0 flex-1">
+          <ChatBody
+            {...chat}
+            voice={{
+              ...surfaceVoiceProps,
+              voiceOrbVariant: "fullscreen",
+              unavailableReason: voiceUnavailableReason,
+              ttsSpeaking: ttsSpeaking || voiceDuplex.presence === "speaking",
+              onMicStatusChange: setMicStatus,
+              voicePresence,
+              voiceBilling,
+              voicePresenceDetail,
+              onClearVoiceError: () => {
+                setDuplexVoiceError(undefined)
+                clearVoiceErrors()
+              },
+              onVoiceInputError: (message) => {
+                if (!message) return
+                setDuplexVoiceError(message)
+                toast.error(message)
+              },
+            }}
+            orbHost={orbHost} detailsOpen={detailsOpen} onDetailsOpenChange={setDetailsOpen} />
+          {showSteps ? (
+            <TaskSidePanel
+              conversationId={activeConversationId}
+              progressSteps={researchProgressSteps}
+              pendingTask={pendingTask}
+              contextExplanation={contextExplanation}
+              hostedFiles={taskPanelHostedFiles}
+              className="hidden overflow-y-auto lg:flex"
+            />
+          ) : null}
         </div>
       </div>
 
@@ -3347,12 +3065,7 @@ export function AiWorkspace({
         />
       </>
       ) : null}
-      <ConnectedFilePickerDialog
-        open={connectedFilePickerOpen}
-        onOpenChange={setConnectedFilePickerOpen}
-        selected={connectedFileAttachments}
-        onConfirm={(files) => setConnectedFileAttachments(files)}
-      />
+      {filePicker}
     </div>
   )
 

@@ -2,8 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { ChevronDown, Info } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Info } from "lucide-react"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { DecisionTransparencyCard } from "@/components/intelligence/decision-transparency-card"
 import { OptimizationVisibilityPanel } from "@/components/intelligence/optimization-visibility-panel"
@@ -103,21 +102,20 @@ export function ExplainabilityPanel({
   if (!summary && !envelope && tools.length === 0 && !hasSources) return null
 
   return (
-    <div id="why-this-answer" className="mt-3 border-t border-border/50 pt-2">
+    <>
       <button
         type="button"
+        id="why-this-answer"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-2 text-left text-muted-foreground transition-colors hover:text-foreground"
+        title="Why this answer?"
+        className="gc-ico"
       >
-        <Info className="h-3.5 w-3.5 shrink-0" />
-        <span className="text-[11px] font-medium">Why this answer?</span>
-        <ChevronDown
-          className={cn("ml-auto h-3.5 w-3.5 transition-transform", expanded && "rotate-180")}
-        />
+        <Info aria-hidden />
+        <span className="sr-only">Why this answer?</span>
       </button>
       {expanded ? (
-        <div className="mt-3 space-y-3 text-xs text-muted-foreground">
+        <div className="gc-why space-y-3 text-[13px] text-muted-foreground">
           {summary ? <p className="whitespace-pre-wrap text-foreground/90">{summary}</p> : null}
           {extraContext ? <p className="whitespace-pre-wrap">{extraContext}</p> : null}
           {contextSources && hasSources ? <ContextSourcesList sources={contextSources} /> : null}
@@ -171,6 +169,6 @@ export function ExplainabilityPanel({
           </p>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }

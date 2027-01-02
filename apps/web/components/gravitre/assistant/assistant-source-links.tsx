@@ -2,7 +2,9 @@
 
 import Link from "next/link"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
+import { ProviderLogo } from "@/components/gravitre/provider-logo"
 import type { ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
+import { providerLogoSrc } from "@/lib/provider-registry"
 import { CONTEXT_HELP_HREF, splitSources, type ContextSourceUsed, type ContextSourcesSummary } from "@/lib/context-sources"
 
 function connectorNeedsAuth(result: unknown): boolean {
@@ -100,6 +102,17 @@ function CitationRows({ rows }: { rows: Citation[] }) {
   )
 }
 
+/** The apps behind the sources: a logo when we have it, else the first letter. Three at most. */
+function SourceLogos({ names }: { names: string[] }) {
+  return (
+    <span className="lg" aria-hidden>
+      {names.slice(0, 3).map((name) => (
+        <b key={name}>{providerLogoSrc(name) ? <ProviderLogo provider={name} size="sm" theme="light" decorative className="!h-3 !w-3" /> : name.charAt(0).toUpperCase()}</b>
+      ))}
+    </span>
+  )
+}
+
 export function AssistantSourceLinks({
   invocations,
   contextSources,
@@ -159,6 +172,8 @@ export function AssistantSourceLinks({
     }
   }
 
+  // The audit trail and how control works are in the window's menu. On their own they aren't worth a button here.
+  const related = links.length > 0
   add("View audit trail", "/audit")
   if (contextUsed.length) add("How Gravitre uses your context", CONTEXT_HELP_HREF)
   add("How Gravitre keeps you in control", "/ai/help/control")
@@ -171,7 +186,7 @@ export function AssistantSourceLinks({
         inv.toolName === "searchKnowledgeBase"),
   )
 
-  if (!links.length && !citations.length && !webOrKbInvoked && !contextUsed.length) return null
+  if (!related && !citations.length && !webOrKbInvoked && !contextUsed.length) return null
 
   const split = splitSources(contextUsed)
   // A found web page opens at what the answer read of it. One that came without any text only opens as a page.
@@ -182,16 +197,26 @@ export function AssistantSourceLinks({
   const alsoCount = pages.length + split.alsoUsed.length
   const summary =
     sourceCount > 0
-      ? `Sources (${sourceCount})`
+      ? `${sourceCount} source${sourceCount === 1 ? "" : "s"}`
       : alsoCount
-        ? `Also used (${alsoCount})`
+        ? `Also used ${alsoCount}`
       : webOrKbInvoked
-        ? "Sources"
+        ? "No sources"
         : "Related"
+  // Kinds read like "HubSpot record" or "Web page", so the first word names the app.
+  const apps = [
+    ...new Set([
+      ...(split.sources.length ? split.sources : split.alsoUsed).map((row) => (providerLogoSrc(row.kind) ? row.kind : row.kind.split(" ")[0])),
+      ...(citations.length ? [citations.some((c) => c.passage) ? "Document" : "Web"] : []),
+    ]),
+  ].filter(Boolean)
 
   return (
-    <details className="not-prose mt-3 text-xs text-muted-foreground">
-      <summary className="cursor-pointer text-foreground/80">{summary}</summary>
+    <details className="gc-srcs not-prose">
+      <summary data-plain={apps.length ? undefined : ""}>
+        {apps.length ? <SourceLogos names={apps} /> : null}
+        {summary}
+      </summary>
       <div className="mt-2 space-y-2">
       {split.sources.length ? <ContextRows label="Context used for this answer" rows={split.sources} /> : null}
       {passages.length ? <CitationRows rows={passages} /> : null}

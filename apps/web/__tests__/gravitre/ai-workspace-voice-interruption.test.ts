@@ -41,10 +41,12 @@ describe("ai-workspace voice interruption wiring (static)", () => {
   })
 
   it("ends the live voice session before switching or starting a conversation", () => {
-    const select = source.slice(source.indexOf("const handleSelectConversation = useCallback("), source.indexOf("// Only a turn that is actually running"))
+    const leave = source.slice(source.indexOf("const leaveConversation = useCallback("), source.indexOf("// Only a turn that is actually running"))
+    const select = source.slice(source.indexOf("const handleSelectConversation = useCallback("), source.indexOf("messagesLoadGenerationRef.current += 1", source.indexOf("const handleSelectConversation")))
     const fresh = source.slice(source.indexOf("const handleNewConversation = useCallback("), source.indexOf("messagesLoadGenerationRef.current += 1", source.indexOf("const handleNewConversation")))
-    expect(select).toContain("stopVoiceForSwitchRef.current?.()")
-    expect(fresh).toContain("stopVoiceForSwitchRef.current?.()")
+    expect(leave).toContain("stopVoiceForSwitchRef.current?.()")
+    expect(select).toContain("leaveConversation()")
+    expect(fresh).toContain("leaveConversation()")
     expect(source).toMatch(/stopVoiceForSwitchRef\.current = \(\) => \{[\s\S]*stopAgentVoice\(\)[\s\S]*if \(duplexIsActive\) stopDuplex\(\)/)
   })
 

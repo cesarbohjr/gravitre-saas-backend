@@ -4,23 +4,27 @@ import { useState } from "react"
 import Link from "next/link"
 import { motion, AnimatePresence } from "framer-motion"
 import {
-  AlertCircle,
-  AlertTriangle,
   BarChart3,
   Bot,
-  Check,
   ChevronDown,
   Database,
   FileText,
   Globe,
-  Loader2,
   Plug,
   Search,
   Workflow,
   Play,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { STATUS } from "@/lib/design-system"
+import {
+  asRecord,
+  connectorStatusRows,
+  getToolLabel,
+  getToolOutcome,
+  isInternalToolGateResult,
+  type ConnectorStatusRow,
+  type ToolInvocation,
+} from "@/lib/chat-steps"
 import {
   FileReferenceChipRow,
   hostedFilesFromUnknown,
@@ -30,6 +34,8 @@ import {
   previewPropsFromToolResult,
 } from "@/components/gravitre/assistant/preview-code-pane"
 import { GenericToolChrome } from "@/components/gravitre/agent-ui/generic-tool-chrome"
+
+export { getToolOutcome, isInternalToolGateResult, type ToolInvocation }
 
 const toolIcons: Record<string, typeof Database> = {
   searchKnowledgeBase: Search,
@@ -41,34 +47,6 @@ const toolIcons: Record<string, typeof Database> = {
   generateDocument: FileText,
   runAgentTask: Play,
   createWorkflow: Workflow,
-}
-
-export interface ToolInvocation {
-  toolCallId: string
-  toolName: string
-  state: "call" | "result"
-  result?: unknown
-  durationMs?: number
-}
-
-type ToolOutcome = "success" | "warning" | "error"
-
-type ConnectorStatusRow = {
-  name?: string
-  type?: string
-  vendor?: string
-  status?: string
-  display_status?: string
-  execution_available?: boolean
-  blocking_reason?: string
-  recovery_action?: string
-  connected?: boolean
-}
-
-function connectorStatusRows(result: unknown): ConnectorStatusRow[] {
-  const data = asRecord(result)
-  if (!data || !Array.isArray(data.connectors)) return []
-  return data.connectors as ConnectorStatusRow[]
 }
 
 function connectorStatusLine(row: ConnectorStatusRow): string {
@@ -89,116 +67,6 @@ function connectorStatusLine(row: ConnectorStatusRow): string {
   }
   const status = row.display_status || row.status || "unknown"
   return `${label} — ${status}`
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>
-  }
-  return null
-}
-
-function getToolOutcome(toolName: string, result: unknown): ToolOutcome {
-  const data = asRecord(result)
-  if (!data) return "warning"
-
-  const error = typeof data.error === "string" ? data.error.trim() : ""
-  if (error) return "error"
-  if (data.success === false) return "error"
-
-  if (toolName === "searchKnowledgeBase") {
-    const total = typeof data.totalResults === "number" ? data.totalResults : undefined
-    const results = Array.isArray(data.results) ? data.results : []
-    if ((total ?? results.length) === 0) return "warning"
-  }
-
-  if (toolName === "searchWeb") {
-    const total = typeof data.totalResults === "number" ? data.totalResults : undefined
-    const results = Array.isArray(data.results) ? data.results : []
-    const sources = Array.isArray(data.sources) ? data.sources : []
-    if ((total ?? results.length ?? sources.length) === 0) return "warning"
-  }
-
-  if (toolName === "getConnectorStatus") {
-    const connectors = connectorStatusRows(result)
-    if (connectors.length === 0) return "warning"
-    if (connectors.every((c) => !c.execution_available)) return "warning"
-    if (connectors.some((c) => c.blocking_reason === "token_expired")) return "warning"
-    return "success"
-  }
-
-  return "success"
-}
-
-function errorCodeLabel(result: unknown): string | null {
-  const data = asRecord(result)
-  const code = data?.errorCode ?? data?.error_code
-  return typeof code === "string" && code.trim() ? code.trim() : null
-}
-
-export function isInternalToolGateResult(result: unknown): boolean {
-  const data = asRecord(result)
-  if (!data) return false
-  const code = String(data.errorCode ?? data.error_code ?? "").trim().toLowerCase()
-  if (code === "write_approval_required") return true
-  if (Boolean(data.pending_approval)) return true
-  const err = String(data.error ?? "").trim().toLowerCase()
-  return err.includes("write actions require explicit user approval")
-}
-
-function friendlyToolErrorLabel(toolName: string, result: unknown): string {
-  const code = (errorCodeLabel(result) || "").toLowerCase()
-  if (code === "write_approval_required") return "Waiting for approval"
-  if (code === "validation_error") return "Needs a few more details"
-  if (code === "capability_ambiguous") return "Need you to pick a system"
-  switch (toolName) {
-    case "searchWeb":
-      return "Web search unavailable"
-    case "searchKnowledgeBase":
-      return "Knowledge search unavailable"
-    default:
-      return "That step did not complete"
-  }
-}
-
-function getToolLabel(name: string, result: unknown, outcome: ToolOutcome) {
-  if (outcome === "error") {
-    if (isInternalToolGateResult(result)) return "Preparing approval"
-    return friendlyToolErrorLabel(name, result)
-  }
-  if (outcome === "warning") {
-    switch (name) {
-      case "searchWeb": return "Web search returned no results"
-      case "searchKnowledgeBase": return "Nothing found in your knowledge"
-      case "getConnectorStatus": return "No apps connected"
-      default: return "No results"
-    }
-  }
-  switch (name) {
-    case "searchKnowledgeBase": return "Searched your knowledge"
-    case "getAgentStatus": return "Checked agent status"
-    case "getConnectorStatus": return "Checked your apps"
-    case "getWorkflowRuns": return "Listed workflow runs"
-    case "getAnalytics": return "Checked your numbers"
-    case "searchWeb": return "Searched the web"
-    case "generateDocument": return "Generated document"
-    case "runAgentTask": return "Ran agent task"
-    case "createWorkflow": return "Created draft workflow"
-    default: return name
-  }
-}
-
-function outcomeStyles(outcome: ToolOutcome, isComplete: boolean) {
-  if (!isComplete) {
-    return STATUS.running
-  }
-  if (outcome === "error") {
-    return cn(STATUS.failed, "hover:opacity-90 cursor-pointer")
-  }
-  if (outcome === "warning") {
-    return cn(STATUS.pending, "hover:opacity-90 cursor-pointer")
-  }
-  return cn(STATUS.verified, "hover:opacity-90 cursor-pointer")
 }
 
 function renderToolDetails(toolName: string, result: unknown) {
@@ -389,24 +257,31 @@ export function ToolChip({
   const outcome = isComplete ? getToolOutcome(invocation.toolName, invocation.result) : "success"
   const Icon = toolIcons[invocation.toolName] || Database
   const duration = invocation.durationMs != null ? ` (${(invocation.durationMs / 1000).toFixed(1)}s)` : ""
-  const StatusIcon =
-    !isComplete ? Loader2 : outcome === "error" ? AlertCircle : outcome === "warning" ? AlertTriangle : Check
+  const label = (
+    <>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span>{getToolLabel(invocation.toolName, invocation.result, outcome)}{isComplete ? duration : "..."}</span>
+    </>
+  )
 
   return (
-    <div className="my-2">
-      <button
-        onClick={() => isComplete && onToggle()}
-        disabled={!isComplete}
-        className={cn(
-          "inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
-          outcomeStyles(outcome, isComplete),
+    <div>
+      <div className="gc-step">
+        <i data-state={!isComplete ? "run" : outcome === "error" ? "stop" : "done"} aria-hidden />
+        {isComplete ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-2 rounded-md text-left hover:text-[color:var(--gc-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {label}
+            <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", expanded && "rotate-180")} aria-hidden />
+          </button>
+        ) : (
+          label
         )}
-      >
-        <StatusIcon className={cn("h-3 w-3", !isComplete && "animate-spin")} />
-        <Icon className="h-3 w-3" />
-        <span>{getToolLabel(invocation.toolName, invocation.result, outcome)}{isComplete ? duration : "..."}</span>
-        {isComplete && <ChevronDown className={cn("h-3 w-3 transition-transform", expanded && "rotate-180")} />}
-      </button>
+      </div>
 
       <AnimatePresence>
         {expanded && invocation.result != null && (

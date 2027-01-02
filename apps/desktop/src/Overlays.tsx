@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useStore, type View } from "./store"
-import { AgentAvatar, Icon, MarkTile, MOD, SHIFT, WorkspaceTile, type IconName } from "./ui"
+import { Icon, ChatMark, MarkTile, MOD, SHIFT, WorkspaceTile, type IconName } from "./ui"
 import { approveOffered } from "@web/components/approvals/decision-queue/model"
 import { askedFor } from "./lib/decision"
 import { timeAgo } from "./lib/model"
-import type { Conversation } from "./lib/api"
-import { RichText } from "./components/RichText"
-import { AgentChip, clipboardAttachment, Composer, withAttachments, type Attachment } from "./components/Composer"
+import type { ChatStep, Conversation, PendingTask } from "./lib/api"
+import { AnswerActions, AnswerError, AnswerSources, AnswerSteps } from "./lib/chat-parts"
+import { PendingCard } from "./components/ChatApproval"
+import { RichText } from "./lib/rich-text"
+import { AgentChip, Composer } from "./components/Composer"
+import { clipboardAttachment, withAttachments, type Attachment } from "./lib/clipboard"
 import { identityOf } from "./lib/identity"
-import { Logo } from "./ui"
+import { SourceLogo } from "./ui"
 import type { ContextSourcesSummary } from "@web/lib/context-sources"
 import { useAgentName } from "./views/Voice"
 import { errorText } from "./lib/receipt"
@@ -311,10 +314,10 @@ export function CommandBar() {
 }
 
 export function QuickAsk() {
-  const { api, setOverlay, go, agentId, agents, toast, scopeCheck } = useStore()
+  const { api, setOverlay, go, agentId, agents, toast, scopeCheck, web } = useStore()
   const agent = identityOf(agents, null, agentId || null)
   const [draft, setDraft] = useState("")
-  const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null }[]>([])
+  const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null; steps: ChatStep[]; pending: PendingTask | null }[]>([])
   const [status, setStatus] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -339,8 +342,8 @@ export function QuickAsk() {
       { role: "user" as const, text: x.q },
       { role: "assistant" as const, text: x.a },
     ])
-    setTurns((prev) => [...prev, { q: t, a: "", sources: null }])
-    const patch = (p: { a?: string; sources?: ContextSourcesSummary | null }) =>
+    setTurns((prev) => [...prev, { q: t, a: "", sources: null, steps: [], pending: null }])
+    const patch = (p: { a?: string; sources?: ContextSourcesSummary | null; steps?: ChatStep[]; pending?: PendingTask | null }) =>
       setTurns((prev) => prev.map((x, i) => (i === prev.length - 1 ? { ...x, ...p } : x)))
     abort.current = new AbortController()
     // After a switch or sign-out, a message whose conversation was still being started stays unsent.
@@ -353,10 +356,10 @@ export function QuickAsk() {
       }
       const res = await api.chat(
         { history, message, conversationId: conv.current, agentId: agentId || null },
-        { onText: (a) => patch({ a }), onStatus: setStatus },
+        { onText: (a) => patch({ a }), onStatus: setStatus, onSteps: (steps) => patch({ steps }) },
         abort.current.signal,
       )
-      patch({ a: res.text || "Done.", sources: res.sources })
+      patch({ a: res.text || (res.pendingTask ? "" : "Done."), sources: res.sources, steps: res.steps, pending: res.pendingTask })
     } catch (err) {
       if (!(err instanceof DOMException && err.name === "AbortError")) setError(errorText(err, "The answer didn't come through."))
     } finally {
@@ -375,75 +378,60 @@ export function QuickAsk() {
 
   return (
     <div className="scrim" onClick={() => setOverlay(null)} style={{ background: "transparent", justifyContent: "flex-end", alignItems: "flex-start", padding: "16px 16px 0 0" }}>
-      <div className="pop fade" role="dialog" aria-label="Quick Ask" style={{ width: 380, height: 470, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--cv)", borderRadius: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ height: 40, display: "flex", alignItems: "center", gap: 8, padding: "0 6px 0 12px", background: "var(--s1)", borderBottom: "1px solid var(--bd)", flex: "none" }}>
-          <MarkTile size={20} />
-          <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>Quick Ask</span>
-          <button aria-label="Continue in full window" title="Continue in full window" className="ib" style={{ width: 28, height: 28 }} onClick={() => go({ view: "ask", select: conv.current })}>
-            <Icon name="expand" size={14} />
-          </button>
-          <button aria-label="Close" className="ib" style={{ width: 28, height: 28 }} onClick={() => setOverlay(null)}>
-            <Icon name="x" size={14} />
-          </button>
+      <div className="pop fade gc gc-win gc-narrow" role="dialog" aria-label="Quick Ask" style={{ width: 420, maxWidth: "100%", height: 520, maxHeight: "calc(100vh - 32px)", borderRadius: 16 }} onClick={(e) => e.stopPropagation()}>
+        <div className="gc-head">
+          <ChatMark size={24} />
+          <span style={{ fontSize: 14, fontWeight: 600 }}>Quick Ask</span>
+          <div className="gc-acts">
+            <button aria-label="Continue in full window" title="Continue in full window" className="gc-ico" onClick={() => go({ view: "ask", select: conv.current })}>
+              <Icon name="expand" />
+            </button>
+            <button aria-label="Close" title="Close" className="gc-ico" onClick={() => setOverlay(null)}>
+              <Icon name="x" />
+            </button>
+          </div>
         </div>
-        <div ref={scroller} style={{ flex: 1, overflow: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div ref={scroller} className="gc-scroll" style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
           {!turns.length ? (
-            <div style={{ margin: "auto", textAlign: "center", display: "flex", flexDirection: "column", gap: 4, maxWidth: 280 }}>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>Ask without switching windows</span>
-              <span className="sub">
+            <div className="gc-start" style={{ margin: "auto" }}>
+              <ChatMark />
+              <h2>Ask without switching windows</h2>
+              <p className="ctx">
                 Press {MOD} {SHIFT} Space from any app.
-              </span>
+              </p>
             </div>
           ) : null}
-          {turns.map((x, i) => (
-            <div key={i} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div className="ubub" style={{ fontSize: 13 }}>
-                {x.q}
-              </div>
-              <div style={{ display: "flex", gap: 8 }} className="fade">
-                <AgentAvatar id={agent} size={22} />
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, flex: 1 }}>
-                  <span style={{ fontSize: 13 }}>
-                    <b>{agent.name}</b> <span className="sub">{agent.dept.id !== "general" ? agent.dept.label : ""}</span>
-                  </span>
-                  {busy && i === turns.length - 1 && !x.a ? (
-                    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--sig)" }}>
-                      <span className="typing" aria-hidden="true">
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                      {status || "Checking your sources"}
-                    </span>
-                  ) : null}
-                  {x.a ? <RichText text={x.a} size={13} /> : null}
-                  {x.sources?.used.length ? (
-                    <span className="sub" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      {x.sources.used.slice(0, 2).map((u, j) => (
-                        <span key={j} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                          <Logo system={u.kind} fallback="·" style={{ width: 16, height: 16, fontSize: 7 }} />
-                          {u.name}
-                          {u.freshness ? ` · ${u.freshness}` : ""}
-                        </span>
-                      ))}
-                    </span>
-                  ) : null}
-                  {x.a && !(busy && i === turns.length - 1) && i === turns.length - 1 ? (
-                    <button className="link" style={{ alignSelf: "flex-start" }} onClick={() => go({ view: "ask", select: conv.current })}>
-                      Continue in full window
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          ))}
-          {error ? (
-            <span role="alert" style={{ fontSize: 13, color: "var(--dgk)" }}>
-              {error}
-            </span>
-          ) : null}
+          <div className="gc-thread">
+            {turns.map((x, i) => {
+              const last = i === turns.length - 1
+              return (
+                <Fragment key={i}>
+                  <div className="gc-turn" data-role="user">
+                    <div className="gc-u" style={{ whiteSpace: "pre-wrap" }}>{x.q}</div>
+                  </div>
+                  <div className="gc-turn fade" data-role="assistant">
+                    <AnswerSteps steps={x.steps} now={busy && last && !x.a ? status || "Checking your sources" : undefined} waiting={Boolean(x.pending)} />
+                    {x.a ? <div className="gc-a"><RichText text={x.a} size={14} /></div> : null}
+                    {x.pending ? <PendingCard task={x.pending} /> : null}
+                    {x.a && !(busy && last) ? (
+                      <div className="gc-meta">
+                        {x.sources ? <AnswerSources sources={x.sources} passage={api.passage} openPage={web} logo={(k, onWhite) => <SourceLogo kind={k} onWhite={onWhite} />} /> : null}
+                        <AnswerActions copy={() => navigator.clipboard.writeText(x.a)} />
+                        {last ? (
+                          <button className="link" style={{ marginLeft: "auto" }} onClick={() => go({ view: "ask", select: conv.current })}>
+                            Continue in full window
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </Fragment>
+              )
+            })}
+            {error ? <AnswerError message={error} /> : null}
+          </div>
         </div>
-        <div style={{ padding: "8px 10px 10px" }}>
+        <div className="gc-dock">
           <Composer
             id="qa"
             autoFocus
@@ -457,7 +445,7 @@ export function QuickAsk() {
             attachments={attachments}
             onAttach={() => void attach()}
             onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-            leading={<AgentChip />}
+            leading={<AgentChip chat />}
           />
         </div>
       </div>

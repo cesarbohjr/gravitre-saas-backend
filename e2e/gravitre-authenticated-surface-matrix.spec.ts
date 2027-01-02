@@ -190,7 +190,7 @@ test.describe("Authenticated product surface matrix", () => {
   test("AI Workspace — /ai stays authenticated", async ({ page }) => {
     await page.goto("/ai")
     await expect(page).not.toHaveURL(/\/login/)
-    const landing = page.locator("[data-gravitre-ai-landing]")
+    const landing = page.locator("[data-gravitre-ai-start]")
     const composer = page.locator("textarea").first()
     await expect(landing.or(composer)).toBeVisible({ timeout: 90_000 })
   })

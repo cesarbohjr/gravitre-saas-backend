@@ -255,7 +255,7 @@ export function AiMissionSpine({ stages, className }: { stages: MissionStage[]; 
             const ui = STATE_UI[stage.state]
             const quiet = stage.state === "pending" || stage.state === "not_needed"
             return (
-              <li key={stage.id} data-mission-stage={stage.id} data-state={stage.state} className="relative flex gap-3 pb-5 last:pb-0">
+              <li key={stage.id} data-mission-stage={stage.id} data-state={stage.state} title={MISSION_STAGE_ORDER.find((known) => known.id === stage.id)?.explain} className="relative flex gap-3 pb-5 last:pb-0">
                 {index < stages.length - 1 ? (
                   <span
                     aria-hidden

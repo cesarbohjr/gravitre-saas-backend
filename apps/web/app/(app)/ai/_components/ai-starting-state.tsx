@@ -1,32 +1,36 @@
 "use client"
 
-import type { ReactNode, RefObject } from "react"
+import Link from "next/link"
+import { Fragment, type RefObject } from "react"
 import useSWR from "swr"
-import { ArrowUpRight, ShieldCheck } from "lucide-react"
-import { fetcher as apiFetcher } from "@/lib/fetcher"
+import { ChevronDown, Clock, Crosshair, ShieldCheck, Sparkle } from "lucide-react"
+import { GravitreMark } from "@/components/brand/gravitre-mark"
+import { OrgContextPill } from "@/components/gravitre/assistant/org-context-pill"
 import { useOptionalGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
 import { routeContextLabel } from "@/components/gravitre/ai-helper"
-import { MISSION_STAGE_ORDER } from "./ai-mission-spine"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { useAccountProfile } from "@/hooks/use-account-profile"
+import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { waitingDecisions } from "@/lib/paused-runs"
+import { firstName, greeting } from "@/lib/chat-steps"
+import { AI_EXAMPLE_PROMPTS } from "./ai-mode-config"
 
-type Starter = { text: string; hint: string }
-
-const BASE_STARTERS: Starter[] = [
-  { text: "What changed in my workspace since yesterday?", hint: "Briefing" },
-  { text: "Find failed workflow runs from the last 24 hours", hint: "Runs" },
-  { text: "Summarize our pipeline health and flag stale deals", hint: "Pipeline" },
-  { text: "Which agents are busiest this week?", hint: "Agents" },
+const MORE_IDEAS = [
+  "Find failed workflow runs from the last 24 hours",
+  "Summarize our pipeline health and flag stale deals",
+  "Which agents are busiest this week?",
 ]
 
 /**
- * One source for what Gravitre knows before the first message, shared by every
- * presentation so a compact window and fullscreen never suggest different things.
+ * One source for what Gravitre knows before the first message, shared by every window so a small
+ * one and full screen never suggest different things.
  */
-export function useAiStarters(
-  limit: number,
-  onInputChange: (value: string) => void,
-  inputRef?: RefObject<HTMLTextAreaElement | null>,
-) {
+export function useAiStarters(onInputChange: (value: string) => void, inputRef?: RefObject<HTMLTextAreaElement | null>) {
   const workspace = useOptionalGravitreAIWorkspace()
   const selected = workspace?.pageContext.selected ?? null
   const originPath = workspace?.pageContext.pathname
@@ -36,160 +40,97 @@ export function useAiStarters(
     shouldRetryOnError: false,
   })
   const pending = waitingDecisions(approvals)
-
-  const starters: Starter[] = [
-    ...(selected ? [{ text: `Tell me what matters about ${selected.label}`, hint: "In context" }] : []),
-    ...(pending > 0 ? [{ text: "What should I approve first, and why?", hint: "Approvals" }] : []),
-    ...BASE_STARTERS,
-  ].slice(0, limit)
-
+  const ideas = [
+    ...new Set([
+      ...(pending > 0 ? ["What should I approve first, and why?"] : []),
+      ...MORE_IDEAS,
+      ...AI_EXAMPLE_PROMPTS.slice(0, 4).map((prompt) => prompt.text),
+    ]),
+  ]
+  /** Puts the words in the message box. Nothing is sent until the person sends it. */
   const stage = (text: string) => {
     onInputChange(text)
     requestAnimationFrame(() => inputRef?.current?.focus())
   }
-
-  return { starters, selected, origin, pending, stage }
+  return { selected, origin, pending, ideas, stage }
 }
 
-/**
- * Empty state for the windowed presentations (compact, floating, docked).
- * Sits directly above the composer so context, scope and suggestions read as
- * one unit with the input instead of a hero the eye has to travel down from.
- */
-export function AiCompactStart({
-  onInputChange,
-  inputRef,
-}: {
+type StartProps = {
   onInputChange: (value: string) => void
   inputRef?: RefObject<HTMLTextAreaElement | null>
-}) {
-  const { starters, selected, origin, pending, stage } = useAiStarters(3, onInputChange, inputRef)
+  narrow?: boolean
+}
+
+/** Above the message box of an empty chat: who it is and what it can draw on. */
+export function AiStart({ onInputChange, inputRef, narrow = false }: StartProps) {
+  const { selected, origin, pending } = useAiStarters(onInputChange, inputRef)
+  const { displayName, email } = useAccountProfile()
+  const name = firstName(displayName, email)
   const where = selected?.label ?? origin
+  const context = [
+    where ? <span key="where">Working with {where}</span> : null,
+    narrow ? null : <OrgContextPill key="apps" />,
+    pending > 0 ? (
+      <Link key="approvals" href="/approvals">
+        {pending} {pending === 1 ? "approval" : "approvals"} waiting
+      </Link>
+    ) : null,
+  ].filter(Boolean)
 
   return (
-    <div className="flex min-h-full flex-col justify-end gap-4 px-1 pb-1 pt-4" data-gravitre-ai-compact-start="">
-      <div className="flex flex-col gap-1.5">
-        <p className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[color:var(--g-text-muted)]">
-          <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--g-brand)]" aria-hidden />
-          <span className="truncate">{where ? `Working with ${where}` : "Across your workspace"}</span>
-        </p>
-        <h2 className="text-pretty text-base font-semibold leading-snug tracking-[-0.01em] text-[color:var(--g-text-primary)]">
-          {where ? "Ask about this, or hand off the next step." : "What do you want to get done?"}
-        </h2>
-        <p className="flex items-center gap-1.5 text-xs leading-relaxed text-[color:var(--g-text-muted)]">
-          <ShieldCheck className="size-3.5 shrink-0 text-[color:var(--g-signal)]" aria-hidden />
-          {pending > 0
-            ? `${pending} ${pending === 1 ? "decision" : "decisions"} waiting. Nothing changes until it's approved.`
-            : "Gravitre asks before changing anything."}
-        </p>
-      </div>
-      <ul className="flex flex-col gap-1" aria-label="Suggested requests">
-        {starters.map((starter) => (
-          <li key={starter.text}>
-            <button
-              type="button"
-              onClick={() => stage(starter.text)}
-              className="group flex w-full items-center gap-3 rounded-[var(--np-radius-sm)] border border-[color:var(--g-border-subtle)] px-3 py-2 text-left transition-colors hover:border-[color:var(--g-border-default)] hover:bg-[color:var(--g-background-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-[11px] font-medium text-[color:var(--g-text-muted)]">{starter.hint}</span>
-                <span className="block text-sm leading-snug text-[color:var(--g-text-primary)]">{starter.text}</span>
-              </span>
-              <ArrowUpRight
-                className="size-4 shrink-0 text-[color:var(--g-text-muted)] transition-colors group-hover:text-[color:var(--g-text-primary)]"
-                aria-hidden
-              />
-            </button>
-          </li>
-        ))}
-      </ul>
+    <div className="gc-start" data-gravitre-ai-start="">
+      <span className="gc-mark">
+        <GravitreMark title="" aria-hidden />
+      </span>
+      <h2 suppressHydrationWarning>
+        {narrow ? "What can I do for you?" : `${greeting(new Date().getHours())}${name ? `, ${name}` : ""}. What can I do for you?`}
+      </h2>
+      {context.length ? (
+        <div className="ctx">
+          {context.map((part, index) => (
+            <Fragment key={index}>
+              {index ? <span aria-hidden> · </span> : null}
+              {part}
+            </Fragment>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
 
-/**
- * First view of an empty conversation: identity, the context Gravitre will use,
- * and starter prompts staged into the composer (never auto-sent).
- */
-export function AiStartingState({
-  onInputChange,
-  inputRef,
-  composer,
-}: {
-  onInputChange: (value: string) => void
-  inputRef?: RefObject<HTMLTextAreaElement | null>
-  /** The live composer, placed under the objective prompt while the conversation is empty. */
-  composer?: ReactNode
-}) {
-  const { starters, selected, origin, pending, stage } = useAiStarters(4, onInputChange, inputRef)
-  const where = selected?.label ?? origin
+/** Below it: a few ways to begin. */
+export function AiStartIdeas({ onInputChange, inputRef, narrow = false }: StartProps) {
+  const { selected, ideas, stage } = useAiStarters(onInputChange, inputRef)
+  const chips = [
+    ...(selected ? [{ text: `Tell me what matters about ${selected.label}`, icon: Crosshair }] : []),
+    { text: "What changed today?", icon: Clock },
+    { text: "What needs my approval?", icon: ShieldCheck },
+    ...(narrow ? [] : [{ text: "Build an agent", icon: Sparkle }]),
+  ]
 
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-col px-2 pb-6 pt-[6vh]" data-gravitre-ai-start="">
-      <div className="min-w-0">
-        <p className="mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-medium text-[color:var(--g-text-muted)]">
-          <span className="inline-flex min-w-0 items-center gap-2 text-[color:var(--g-text-primary)]">
-            <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--g-brand)]" aria-hidden />
-            <span className="truncate">{where ? `Working with ${where}` : "Across your workspace"}</span>
-          </span>
-          {pending > 0 ? (
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-[color:var(--g-signal)]" aria-hidden />
-              <span>
-                <span className="tabular-nums">{pending}</span> {pending === 1 ? "decision" : "decisions"} waiting
-              </span>
-            </span>
-          ) : null}
-        </p>
-        <h2 className="text-balance text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-[color:var(--g-text-primary)] sm:text-[32px]">
-          What do you want to get done?
-        </h2>
-        <p className="mt-2 max-w-[560px] text-[14px] leading-relaxed text-[color:var(--g-text-secondary)]">
-          Say what you want done. Gravitre plans it and waits for approval before changing anything.
-        </p>
-
-        {composer ? <div className="mt-6">{composer}</div> : null}
-
-        <ul
-          className="mt-6 divide-y divide-[color:var(--g-border-subtle)] border-y border-[color:var(--g-border-default)]"
-          aria-label="Suggested requests"
-        >
-          {starters.map((starter) => (
-            <li key={starter.text}>
-              <button
-                type="button"
-                onClick={() => stage(starter.text)}
-                className="group flex w-full items-center gap-4 px-1 py-2.5 text-left transition-colors hover:bg-[color:var(--g-background-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="w-[84px] shrink-0 text-xs font-medium text-[color:var(--g-text-muted)]">{starter.hint}</span>
-                <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-[color:var(--g-text-primary)]">
-                  {starter.text}
-                </span>
-                <ArrowUpRight
-                  className="size-4 shrink-0 text-[color:var(--g-text-muted)] transition-colors group-hover:text-[color:var(--g-text-primary)]"
-                  aria-hidden
-                />
-              </button>
-            </li>
+    <div className="gc-chips" role="group" aria-label="Suggested requests">
+      {chips.map(({ text, icon: Icon }) => (
+        <button key={text} type="button" className="gc-chip" onClick={() => stage(text)}>
+          <Icon aria-hidden />
+          {text}
+        </button>
+      ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger type="button" className="gc-chip">
+          More ideas
+          <ChevronDown className="!h-3 !w-3 opacity-60" aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center" className="max-w-[min(420px,calc(100vw-32px))]">
+          {narrow ? <DropdownMenuItem onSelect={() => stage("Build an agent")}>Build an agent</DropdownMenuItem> : null}
+          {ideas.map((text) => (
+            <DropdownMenuItem key={text} onSelect={() => stage(text)}>
+              {text}
+            </DropdownMenuItem>
           ))}
-        </ul>
-
-        <ol
-          aria-label="How a request runs"
-          className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[color:var(--g-text-muted)]"
-        >
-          {MISSION_STAGE_ORDER.map((stage, index) => (
-            <li key={stage.id} className="inline-flex items-center gap-2" title={stage.explain}>
-              {index > 0 ? (
-                <span aria-hidden className="h-px w-3 bg-[color:var(--g-border-strong)]" />
-              ) : null}
-              <span className={stage.id === "approval" ? "font-medium text-[color:var(--g-text-primary)]" : undefined}>
-                {stage.label}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

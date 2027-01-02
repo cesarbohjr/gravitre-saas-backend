@@ -5,6 +5,8 @@
  * uses Material 3 (top bar, chips, cards, a navigation bar with an active indicator).
  * The platform comes from <html data-platform>, set in main.tsx. The theme follows the phone.
  */
+@import "../../web/app/ai-chat.css";
+
 @font-face { font-family: "Geist"; src: url("./fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("./fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
@@ -173,8 +175,6 @@ textarea { width: 100%; padding: 12px 14px; border-radius: 14px; margin: 6px 0; 
 .msg { padding: 8px 0; }
 .msg.user { text-align: right; }
 .msg.user p { display: inline-block; padding: 10px 14px; border-radius: 18px; background: var(--brs); color: var(--brk); text-align: left; }
-.composer { position: sticky; bottom: 100px; display: flex; gap: 8px; align-items: flex-end; padding: 8px 0; background: var(--cv); }
-.composer textarea { flex: 1; min-height: 44px; border-radius: 22px; padding: 10px 14px; }
 .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 8px 16px 0; padding: 3px; border-radius: 20px; background: var(--s3); max-width: 608px; }
 @media (min-width: 640px) { .mode { margin: 8px auto 0; } }
 .mode button { min-height: 44px; border: 0; border-radius: 17px; background: none; color: var(--t2); }
@@ -352,50 +352,85 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .fab.ext { padding: 0 20px; background: var(--brs); color: var(--brk); }
 .fab .ic, .fab svg { fill: currentColor; }
 
-/* Conversation */
-.convo .detail-page { display: flex; flex-direction: column; min-height: 100dvh; }
-.cnav { gap: 8px; }
-.cnav-t { flex: 1; min-width: 0; text-align: center; }
-.cnav-t h2 { font-size: 17px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
-.cnav-t h2:focus { outline: none; }
-.cnav-t h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.cnav-s { margin: 2px 0 0; color: var(--t2); font-size: 14px; }
+/* Conversation: the Chat design (styles shared with the website), in the phone's own frame. */
 .nav-sp { width: 48px; }
-[data-platform="android"] .cnav-t { text-align: left; }
-[data-platform="android"] .cnav-t h2 { font-size: 20px; font-weight: 500; }
-.chat { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; flex: 1; align-content: start; }
-.chat .msg { padding: 0; }
-.chat .msg.user { display: flex; justify-content: flex-end; text-align: left; }
-.chat .msg.user .bub { white-space: pre-line; display: block; max-width: 82%; margin: 0; padding: 12px 16px; border-radius: 22px 22px 6px 22px; background: var(--br); color: var(--onbr); font-size: 17px; }
-.chat .msg.ai { display: flex; gap: 12px; align-items: flex-start; }
-.ai-av { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--s1); box-shadow: 0 0 0 1px var(--bd); color: var(--br); flex: none; }
-.ai-body { flex: 1; min-width: 0; display: grid; gap: 10px; }
-.chat .msg.ai .bub { white-space: pre-line; overflow-wrap: anywhere; margin: 4px 0 0; font-size: 17px; line-height: 1.45; }
-[data-platform="android"] .chat .msg.ai .bub { margin: 0; padding: 12px 16px; border-radius: 6px 22px 22px 22px; background: var(--s3); }
-[data-platform="android"] .chat .msg.user .bub { border-radius: 22px 22px 6px 22px; }
-.dots { display: inline-flex; gap: 5px; margin: 12px 0 0; }
-.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--t3); animation: dot 1.2s infinite ease-in-out; }
-.dots i:nth-child(2) { animation-delay: 0.15s; } .dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes dot { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
-.pend { padding: 16px 18px; border-radius: 22px; background: var(--s1); box-shadow: 0 0 0 1px var(--bd); display: grid; gap: 10px; }
-[data-platform="android"] .pend { background: none; }
-.pend-h { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
-.pend-t { margin: 0; font-weight: 600; font-size: 16px; }
-.pend-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--t2); }
-.pend-go { flex: none; width: 100%; }
-[data-platform="android"] .pend-go { background: var(--brs); color: var(--brk); }
-.convo .composer { position: sticky; bottom: 0; z-index: 20; display: flex; gap: 10px; align-items: flex-end; margin: 16px -16px 0;
-  padding: 18px 16px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--cv) 18px); }
-.convo .composer textarea { flex: 1; min-height: 52px; max-height: 160px; resize: none; border: 0; border-radius: 26px; padding: 14px 20px; font-size: 17px; background: var(--s1); color: var(--t1);
-  box-shadow: 0 0 0 0.5px var(--glassline), 0 2px 10px rgba(0, 0, 0, 0.05); }
-[data-platform="android"] .convo .composer textarea { background: var(--sc-h); box-shadow: none; }
-.send { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; flex: none; border: 0; border-radius: 50%; background: var(--br); color: var(--onbr); }
-[data-platform="android"] .send { border-radius: 18px; }
-.send:disabled { opacity: 0.45; }
-.send.stop { background: var(--t1); color: var(--cv); }
-.send svg { stroke: currentColor; }
-[data-platform="android"] .send svg { fill: currentColor; stroke: none; }
+:where(.gc) :is(button, summary) { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; }
+:where(.gc) :is(p, ul, ol, h2, h3) { margin: 0; }
+.screen:has(.gcm) { padding: 0; }
+body:has(.gcm) { background: #fbfbf9; }
+@media (prefers-color-scheme: dark) { body:has(.gcm) { background: #111311; } }
+.gcm .detail-page { display: flex; flex-direction: column; min-height: 100dvh; padding: 0 18px; }
+.gcm .note { margin: 0 0 12px; }
+.gcm-nav { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; margin: 0 -4px 8px; padding: calc(6px + env(safe-area-inset-top)) 0 10px; background: linear-gradient(var(--gc-bg) 70%, transparent); }
+.gcm-nav h2 { flex: 1; min-width: 0; text-align: center; font-size: 16.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gcm-nav h2:focus { outline: none; }
+.gcm-nav h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.gcm .gcm-nav-b { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--gcm-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 6px 16px -8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
+.gcm { --gcm-glass: rgba(255, 255, 255, 0.7); }
+.dark .gcm { --gcm-glass: rgba(38, 40, 37, 0.72); }
+.dark .gcm .gcm-nav-b { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 6px 16px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+.gcm-nav-b svg { width: 20px; height: 20px; }
+.gcm[data-android] .gcm-nav { min-height: 64px; margin: 0 -14px 4px; gap: 2px; padding: env(safe-area-inset-top) 0 0; background: var(--gc-bg); }
+.gcm[data-android] .gcm-nav h2 { text-align: left; font-size: 20px; font-weight: 500; padding-left: 4px; }
+.gcm[data-android] .gcm-nav-b { width: 48px; height: 48px; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.gcm-nav-b[data-turn] svg { transform: rotate(90deg); }
+.gcm-veil { position: fixed; inset: 0; z-index: 40; }
+.gcm-menu { position: absolute; right: 8px; top: calc(56px + env(safe-area-inset-top)); z-index: 41; min-width: 220px; padding: 8px 0; border-radius: 12px; background: var(--gc-surface); box-shadow: 0 0 0 1px var(--gc-line), 0 16px 40px -16px rgba(0, 0, 0, 0.4); }
+.gcm .gcm-menu button { display: block; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px; text-align: left; }
+.gcm .gcm-menu button:disabled { opacity: 0.45; }
+.gcm .gc-thread { flex: 1; list-style: none; padding: 0 0 14px; }
+.gcm :is(.gc-u, .gc-a) { font-size: 16.5px; }
+.gcm .gc-u { max-width: 86%; border-radius: 22px; padding: 11px 17px; white-space: pre-line; }
+.gcm .gc-a code { font-size: 0.92em; }
+.gcm .gc-a a { color: var(--gc-green-ink); text-decoration: underline; }
+.gcm :is(.gc-a, .gc-ok-b) ul { list-style: disc outside; }
+.gcm li::marker { color: var(--gc-faint); }
+.gcm-doc { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--gc-muted); }
+.gcm-doc svg { width: 14px; height: 14px; }
+.gcm .gc-day { align-self: center; font-size: 13px; }
+.gcm .gc-steps-h { min-height: 44px; margin: -8px 0; font-size: 14.5px; }
+.gcm .gc-think { font-size: 14.5px; }
+.gcm .gc-step { font-size: 14px; }
+.gcm .gc-steps-b { margin-top: 10px; }
+.gcm .gc-srcs > summary { height: 32px; font-size: 13.5px; }
+.gcm .gc-srcs > summary .lg .brief-logo { width: 14px; height: 14px; }
+.gcm .gc-meta { gap: 0; }
+.gcm .gc-meta .gc-ico { width: 44px; height: 44px; }
+.gcm .gc-meta .gc-ico svg { width: 18px; height: 18px; }
+.gcm .gc-why-h { margin: 10px 0 2px; font-size: 13px; font-weight: 600; color: var(--gc-ink-2); }
+.gcm .gc-src { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; font-size: 15px; color: var(--gc-ink-2); }
+.gcm .gc-why .link { min-height: 44px; font-size: 15px; color: var(--gc-green-ink); }
+.gcm .gc-note { font-size: 14px; }
+.gcm .gc-follow button { min-height: 44px; font-size: 15.5px; }
+.gcm .gc-err { font-size: 15px; }
+.gcm .gc-err > div { flex-basis: calc(100% - 30px); }
+.gcm .gc-err .gc-btn { margin-left: 27px; }
+.gcm .gc-btn { height: 44px; padding: 0 18px; font-size: 14.5px; }
+.gcm[data-android] .gc-btn { border-radius: 22px; }
+.gcm .gc-ok-h p { font-size: 15.5px; }
+.gcm .gc-ok-b { font-size: 14px; }
+.gcm .gc-ok-b ul { padding-left: 18px; }
+.gcm .gc-ok-f .note { margin: 0; padding: 0; border-radius: 0; background: none; color: var(--gc-muted); font-size: 13px; }
+.gcm .gc-start { flex: 1; justify-content: center; padding: 0 24px 24px; }
+.gcm .gc-start .gc-mark { width: 52px; height: 52px; border-radius: 15px; }
+.gcm .gc-start h3 { color: var(--gc-ink); margin-top: 22px; max-width: 9em; font-size: 26px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; text-wrap: balance; }
+.gcm .gc-start .ctx button { min-height: 44px; color: var(--gc-amber-ink); font-weight: 600; font-size: 14.5px; }
+.gcm-dock { position: sticky; bottom: 0; z-index: 20; margin: 0 -6px; padding: 8px 0 calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--gc-bg) 16px); }
+.gcm-chips { display: flex; gap: 8px; margin: 0 -12px 10px; padding: 1px 12px; overflow-x: auto; scrollbar-width: none; }
+.gcm .gc-chip { flex: none; min-height: 44px; padding: 0 15px; font-size: 14.5px; }
+.gcm .gc-chip svg { width: 17px; height: 17px; }
+.gcm .gc-chip:hover { background: var(--gc-surface); }
+.gcm .gc-chip:active { background: var(--gc-line-2); }
+.gcm[data-android] .gc-chip { border-radius: 10px; }
+.gcm .gc-cmp { --go: 44px; --gap: 6px; }
+.gcm .gc-cmp .gc-files { padding: 6px 6px 0; }
+.gcm .gc-file button { display: grid; place-items: center; width: 32px; height: 32px; margin: -4px -4px -4px 0; }
+.gcm-row { display: flex; align-items: flex-end; gap: 4px; }
+.gcm .gc-cmp textarea { flex: 1; min-width: 0; min-height: 44px; margin: 0; padding: 10px 2px; border: 0; border-radius: 0; box-shadow: none; font-size: 17px; line-height: 24px; }
+.gcm .gc-cmp textarea:focus-visible { outline: none; }
+.gcm .gc-tb { width: 44px; height: 44px; padding: 0; border-color: transparent; }
+.gcm .gc-tb > svg { width: 21px; height: 21px; }
 
 /* Talk */
 .talk .detail-page { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; text-align: center;

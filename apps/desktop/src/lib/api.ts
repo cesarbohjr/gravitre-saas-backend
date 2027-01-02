@@ -5,6 +5,7 @@ import { personName } from "@web/lib/display-names"
 import { safeLink, type LinkScope } from "./links"
 import type { InboxRow } from "./inbox"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
+import type { ToolInvocation } from "@web/lib/chat-steps"
 import type { DesktopSession } from "./session"
 import { BUILD_PROFILE } from "./profile"
 
@@ -15,6 +16,9 @@ export class ApiError extends Error {
     this.status = status
   }
 }
+
+/** Core started answering and then said why it stopped. */
+export class StreamError extends ApiError {}
 
 /** Thrown when the session can't be renewed; the app returns to sign-in. */
 export class SignedOutError extends ApiError {}
@@ -100,8 +104,12 @@ export type PendingTask = {
   steps: string[]
 }
 
+/** One step behind an answer, as Core reported it. */
+export type ChatStep = ToolInvocation
+
 export type ChatEvents = {
   onText?: (text: string) => void
+  onSteps?: (steps: ChatStep[]) => void
   onStatus?: (status: string) => void
 }
 
@@ -109,6 +117,11 @@ export type ChatResult = {
   text: string
   sources: ContextSourcesSummary | null
   pendingTask: PendingTask | null
+  steps: ChatStep[]
+  /** What to ask next, as Gravitre suggested it. */
+  suggestions: string[]
+  /** Core's own id for the answer: what "Good answer" is saved against. */
+  messageId: string | null
 }
 
 export type ChatTurn = { role: "user" | "assistant"; text: string }
@@ -160,7 +173,7 @@ function pendingTaskOf(value: unknown): PendingTask | null {
 
 /** Reads the assistant's AI SDK stream: text deltas plus the data-intelligence record. */
 async function readChatStream(res: Response, events: ChatEvents): Promise<ChatResult> {
-  const out: ChatResult = { text: "", sources: null, pendingTask: null }
+  const out: ChatResult = { text: "", sources: null, pendingTask: null, steps: [], suggestions: [], messageId: null }
   if (!res.body) return out
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -185,13 +198,24 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
       const intel = event.data as Record<string, unknown>
       const sources = parseContextSources(intel.contextSources)
       if (sources) out.sources = sources
+      if (str(intel.messageId)) out.messageId = str(intel.messageId)
       const pending = pendingTaskOf(intel.pendingTask)
       if (pending) out.pendingTask = pending
       const status = str(intel.answerExplanation)
       if (status) events.onStatus?.(status)
+    } else if (event.type === "tool-input-available" && str(event.toolCallId) && str(event.toolName)) {
+      const step: ChatStep = { toolCallId: str(event.toolCallId), toolName: str(event.toolName), state: "call" }
+      out.steps = [...out.steps.filter((s) => s.toolCallId !== step.toolCallId), step]
+      events.onSteps?.(out.steps)
+    } else if (event.type === "tool-output-available") {
+      out.steps = out.steps.map((s) => (s.toolCallId === str(event.toolCallId) ? { ...s, state: "result", result: event.output } : s))
+      events.onSteps?.(out.steps)
+    } else if (event.type === "data-suggestions" && event.data && typeof event.data === "object") {
+      const list = (event.data as { suggestions?: unknown }).suggestions
+      if (Array.isArray(list)) out.suggestions = list.map(str).filter(Boolean)
     } else if (event.type === "error") {
       const message = str(event.errorText) || str(event.error) || "The answer stopped early."
-      throw new ApiError(message, 500)
+      throw new StreamError(message, 500)
     }
   }
   while (true) {
@@ -391,7 +415,12 @@ export function createApi(store: SessionStore) {
       const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
       const text = str(body.reply) || str(body.message) || str(body.content) || str(body.text)
       events.onText?.(text)
-      return { text, sources: null, pendingTask: null }
+      return { text, sources: null, pendingTask: null, steps: [], suggestions: [], messageId: null }
+    },
+
+    /** "Good answer". Core decides whether anything is learned from it. */
+    async goodAnswer(messageId: string): Promise<void> {
+      await post("/api/assistant/feedback", { message_id: messageId, helpful: true }, "Couldn't save that")
     },
 
     async agents(): Promise<Agent[]> {

@@ -78,7 +78,7 @@ describe("Window Manager preference hydration", () => {
     const element = createElement(GravitreWindowManagerShell, { pathname: "/dashboard", viewportWidth: 1280 })
     const { recoverable } = ssrThenHydrate(element, () => {})
     expect(recoverable).toEqual([])
-    expect(activeMode()).toBe("floating")
+    expect(activeMode()).toBe("expanded")
   })
 
   it("preference changes in another tab propagate after hydration", () => {

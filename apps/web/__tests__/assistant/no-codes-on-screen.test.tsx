@@ -10,7 +10,7 @@ describe("the assistant never prints codes", () => {
     const text = visible(renderToStaticMarkup(
       <PreActionCard variant="chat" payload={{ id: "p", title: "Restore access", action: "salesforce.permission_set.update", requiresApproval: true, source: "pending_task" } as never} />,
     ))
-    expect(text).toContain("Needs your approval")
+    expect(text).toContain("Needs approval")
     expect(text).not.toMatch(/permission_set|salesforce\./)
   })
 

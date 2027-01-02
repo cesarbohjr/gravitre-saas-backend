@@ -24,36 +24,24 @@
  * conversation-sidebar data as Float/`/ai`, not a lookalike copy.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
-import type { ChatSurfaceVoiceProps } from "@/lib/voice-duplex-controls"
-import { cn } from "@/lib/utils"
-import {
-  GravitreAIWorkspaceShell,
-  type GravitreAIWorkspaceShellMode,
-} from "@/components/gravitre/ai-workspace-shell"
+import { useState } from "react"
+import { GravitreAIWorkspaceShell, type GravitreAIWorkspaceShellMode } from "@/components/gravitre/ai-workspace-shell"
 import { GravitreAILeftPanel, type GravitreAILeftPanelProps } from "@/components/gravitre/ai-left-panel"
 import { GravitreAIContextIndicator } from "@/components/gravitre/ai-context-indicator"
 import { GravitreAIRightPanel, type GravitreAIRightPanelProps } from "@/components/gravitre/ai-right-panel"
 import { GravitreAIWorkCanvas } from "@/components/gravitre/ai-work-canvas"
-import { hasWorkArtifact, shouldRevealInspector } from "@/lib/gravitre-command-os"
-import {
-  GravitreAIConversationComposer,
-  GravitreAIConversationTranscript,
-  type GravitreAIConversationTranscriptProps,
-} from "@/components/gravitre/ai-conversation-core"
-import type { UIMessage } from "ai"
-import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
-import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
-import { useOptionalGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
-import { GravitreAIRuntimeDetails } from "@/components/gravitre/ai-runtime-details"
 import { GravitreAICompositionSwitch } from "@/components/gravitre/ai-composition-switch"
+import { useOptionalGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useCompositionPreference } from "@/hooks/use-composition-preference"
 import { resolveWorkspaceComposition, writeCompositionPreference } from "@/lib/gravitre-ai-composition"
-import { deriveAiRuntimeState, isApprovalPanelVisible } from "@/lib/gravitre-ai-runtime-state"
-import { AiStartingState } from "./ai-starting-state"
+import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
+import { isApprovalPanelVisible } from "@/lib/gravitre-ai-runtime-state"
+import { hasWorkArtifact, shouldRevealInspector } from "@/lib/gravitre-command-os"
 import { AiMissionSpine, deriveMissionStages } from "./ai-mission-spine"
+import { ChatBody, ChatToolItems, chatRuntimeState, useOrbHost, type ChatSurfaceProps } from "./chat-body"
 
-export interface GravitreAIWorkspaceShellBridgeProps {
+export type GravitreAIWorkspaceShellBridgeProps = ChatSurfaceProps & {
   mode: GravitreAIWorkspaceShellMode
   presence: GravitreHelperPresence
   onMinimizeToFloat: () => void
@@ -72,49 +60,6 @@ export interface GravitreAIWorkspaceShellBridgeProps {
   onToggleRight: () => void
   liveActivityOpen: boolean
   onToggleLiveActivity: () => void
-
-  // Center — same values AiWorkspace's inline transcript/composer already use.
-  messages: UIMessage[]
-  showWaiting?: boolean
-  isStreaming?: boolean
-  status: "ready" | "submitted" | "streaming" | "error"
-  isBusy?: boolean
-  agentStatusLabel?: string
-  /** What the last answer was built from. Shown under it, as on the full page. */
-  explainability?: GravitreAIConversationTranscriptProps["explainability"]
-  contextExplanation?: GravitreAIConversationTranscriptProps["contextExplanation"]
-  contextSources?: GravitreAIConversationTranscriptProps["contextSources"]
-  dialogueMode?: string | null
-  executionResult?: ChatExecutionResult | null
-  pendingTask?: ChatPendingTask | null
-  confirmExecuting?: boolean
-  onConfirmExecution?: () => void
-  onRejectExecution?: () => void
-  onModifyExecution?: () => void
-  canApprove?: boolean
-  conversationId?: string | null
-  conversationTitle?: string
-  onRegenerate?: (assistantMessageId: string) => void
-  assistantLabel?: string
-  waitingLabel?: string
-  canContinueAfterStop?: boolean
-  onContinueAfterStop?: () => void
-
-  input: string
-  onInputChange: (value: string) => void
-  onSubmit: () => void
-  canSubmit: boolean
-  disabled?: boolean
-  composerIsStreaming?: boolean
-  onStop?: () => void
-  voiceEntitled: boolean
-  placeholder?: string
-  inputRef?: RefObject<HTMLTextAreaElement | null>
-  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void
-  /** Live voice-to-voice; previously omitted, leaving this surface voice-less. */
-  voice?: ChatSurfaceVoiceProps
-
-  children?: ReactNode
 }
 
 export function GravitreAIWorkspaceShellBridge({
@@ -132,117 +77,28 @@ export function GravitreAIWorkspaceShellBridge({
   onToggleRight,
   liveActivityOpen,
   onToggleLiveActivity,
-  messages,
-  showWaiting,
-  isStreaming,
-  status,
-  isBusy,
-  agentStatusLabel,
-  explainability,
-  contextExplanation,
-  contextSources,
-  dialogueMode,
-  executionResult,
-  pendingTask,
-  confirmExecuting,
-  onConfirmExecution,
-  onRejectExecution,
-  onModifyExecution,
-  canApprove,
-  conversationId,
-  conversationTitle,
-  onRegenerate,
-  assistantLabel,
-  waitingLabel,
-  canContinueAfterStop,
-  onContinueAfterStop,
-  input,
-  onInputChange,
-  onSubmit,
-  canSubmit,
-  disabled,
-  composerIsStreaming,
-  onStop,
-  voiceEntitled,
-  placeholder,
-  inputRef,
-  onKeyDown,
-  voice,
+  ...chat
 }: GravitreAIWorkspaceShellBridgeProps) {
-  const bodyRef = useRef<HTMLDivElement | null>(null)
-  const [orbHost, setOrbHost] = useState<HTMLDivElement | null>(null)
-  useEffect(() => {
-    setOrbHost(bodyRef.current)
-  }, [])
+  const [orbHost, setOrbHost] = useOrbHost()
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [progressOpen, setProgressOpen] = useState(false)
+  const state = chatRuntimeState(chat)
+  const { messages, executionResult, pendingTask, dialogueMode } = chat
 
   const inspectorAvailable = shouldRevealInspector({
     progressSteps: rightPanelProps.progressSteps ?? null,
     pendingTask: rightPanelProps.pendingTask ?? null,
   })
-  const showWork = hasWorkArtifact({
-    executionResult,
-    pendingTask,
-    hostedFiles: rightPanelProps.hostedFiles ?? null,
-  })
-
   const workspace = useOptionalGravitreAIWorkspace()
-  const preferredComposition = useCompositionPreference()
   const composition = resolveWorkspaceComposition({
-    preferred: preferredComposition,
-    hasWork: showWork,
+    preferred: useCompositionPreference(),
+    hasWork: hasWorkArtifact({ executionResult, pendingTask, hostedFiles: rightPanelProps.hostedFiles ?? null }),
     approvalVisible: isApprovalPanelVisible({ dialogueMode, pendingTask }),
   })
-  const showTranscript = composition.composition !== "work"
-  const showCanvas = composition.composition !== "conversation"
-  const split = composition.composition === "split"
-  const runtimeState = deriveAiRuntimeState({
-    status,
-    isStreaming,
-    isBusy,
-    dialogueMode,
-    pendingTask,
-    executionResult,
-    confirmExecuting,
-    canApprove,
-    canContinueAfterStop,
-  })
-  const compositionSwitch = (
-    <GravitreAICompositionSwitch resolved={composition} onChange={writeCompositionPreference} />
-  )
-  const isEmpty = messages.length === 0 && !showWaiting && !isStreaming
-  const composerInStart = isEmpty && showTranscript
-  const missionStages = deriveMissionStages({
-    messages,
-    runtimeState,
-    progressSteps: rightPanelProps.progressSteps ?? null,
-    pendingTask,
-    executionResult,
-    hostedFiles: rightPanelProps.hostedFiles ?? null,
-  })
-  const composerBlock = (
-    <div className="mx-auto w-full max-w-[760px] rounded-[8px] border border-[color:var(--g-border-strong)] bg-background p-1.5 transition-[border-color,box-shadow] focus-within:border-[color:var(--g-text-primary)] focus-within:shadow-[0_0_0_1px_var(--g-text-primary)]">
-      <GravitreAIConversationComposer
-        input={input}
-        onInputChange={onInputChange}
-        onSubmit={onSubmit}
-        canSubmit={canSubmit}
-        showSubmit
-        disabled={disabled}
-        isStreaming={composerIsStreaming}
-        onStop={onStop}
-        voiceEntitled={voiceEntitled}
-        placeholder={placeholder}
-        agentLabel={assistantLabel}
-        activityLabel={agentStatusLabel}
-        inputRef={inputRef}
-        onKeyDown={onKeyDown}
-        bordered={false}
-        {...voice}
-        voiceOrbVariant="contained"
-        voiceOrbContainer={orbHost}
-      />
-    </div>
-  )
+  const showLiveActivity = () => {
+    onToggleLiveActivity()
+    if (!liveActivityOpen && rightCollapsed) onToggleRight()
+  }
 
   return (
     <GravitreAIWorkspaceShell
@@ -250,7 +106,7 @@ export function GravitreAIWorkspaceShellBridge({
       presence={presence}
       leftCollapsed={leftCollapsed}
       onToggleLeft={onToggleLeft}
-      rightCollapsed={rightCollapsed || !inspectorAvailable}
+      rightCollapsed={rightCollapsed || !(inspectorAvailable || liveActivityOpen)}
       onToggleRight={onToggleRight}
       inspectorAvailable={inspectorAvailable}
       onMinimizeToFloat={onMinimizeToFloat}
@@ -258,8 +114,23 @@ export function GravitreAIWorkspaceShellBridge({
       onExitFullscreen={onExitFullscreen}
       onClose={onClose}
       onDock={workspace ? () => workspace.choosePresentationMode("docked") : undefined}
-      titleAccessory={<GravitreAIContextIndicator className="mt-0.5" />}
-      headerAccessory={compositionSwitch}
+      title={chat.conversationTitle}
+      titleAccessory={<GravitreAIContextIndicator />}
+      onNewChat={chat.tools?.onNewChat}
+      menu={
+        <>
+          <GravitreAICompositionSwitch resolved={composition} onChange={writeCompositionPreference} />
+          <DropdownMenuItem onSelect={showLiveActivity}>
+            {liveActivityOpen ? "Hide live activity" : "Show live activity"}
+          </DropdownMenuItem>
+          {messages.length ? (
+            <DropdownMenuItem onSelect={() => setProgressOpen((open) => !open)}>
+              {progressOpen ? "Hide request progress" : "Show request progress"}
+            </DropdownMenuItem>
+          ) : null}
+          <ChatToolItems tools={chat.tools} state={state} onDetails={() => setDetailsOpen(true)} />
+        </>
+      }
       leftPanel={<GravitreAILeftPanel {...leftPanelProps} />}
       rightPanel={
         <GravitreAIRightPanel
@@ -269,72 +140,29 @@ export function GravitreAIWorkspaceShellBridge({
         />
       }
     >
-      {/* Positioned wrapper so the contained voice orb fills the shell body rather
-          than the composer strip. */}
-      <div ref={bodyRef} className="relative flex min-h-0 flex-1 flex-col">
-      <GravitreAIRuntimeDetails
-        state={runtimeState}
-        conversationId={conversationId}
-        messages={messages}
-        executionResult={executionResult}
-        pendingTask={pendingTask}
-      />
-      <div className="flex shrink-0 justify-center border-b border-divide px-3 py-1.5 sm:hidden">{compositionSwitch}</div>
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      {isEmpty ? null : <AiMissionSpine stages={missionStages} />}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div
-        data-gravitre-ai-composition-body={composition.composition}
-        className={cn(
-          "min-h-0 flex-1",
-          split
-            ? "grid overflow-hidden md:grid-cols-[minmax(240px,1fr)_1.15fr]"
-            : showCanvas
-              ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto px-3 py-3",
-        )}
-      >
-        {/* Hidden, not unmounted, in Work view: scroll position and in-flight
-            transcript state survive switching back. */}
-        <div hidden={!showTranscript} className={cn(showCanvas && "min-h-0 overflow-y-auto px-3 py-3")}>
-          {isEmpty ? (
-            <AiStartingState onInputChange={onInputChange} inputRef={inputRef} composer={composerInStart ? composerBlock : null} />
+      <div ref={setOrbHost} className="relative flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          {progressOpen && messages.length ? (
+            <AiMissionSpine
+              stages={deriveMissionStages({
+                messages,
+                runtimeState: state,
+                progressSteps: rightPanelProps.progressSteps ?? null,
+                pendingTask,
+                executionResult,
+                hostedFiles: rightPanelProps.hostedFiles ?? null,
+              })}
+            />
           ) : null}
-          <GravitreAIConversationTranscript
-            routeKey="/ai"
-            messages={messages}
-            showWaiting={showWaiting}
-            isStreaming={isStreaming}
-            status={status}
-            isBusy={isBusy}
-            agentStatusLabel={agentStatusLabel}
-            explainability={explainability}
-            contextExplanation={contextExplanation}
-            contextSources={contextSources}
-            dialogueMode={dialogueMode}
-            executionResult={executionResult}
-            pendingTask={pendingTask}
-            confirmExecuting={confirmExecuting}
-            onConfirmExecution={onConfirmExecution}
-            onRejectExecution={onRejectExecution}
-            onModifyExecution={onModifyExecution}
-            canApprove={canApprove}
-            conversationId={conversationId}
-            conversationTitle={conversationTitle}
-            onRegenerate={onRegenerate}
-            assistantLabel={assistantLabel}
-            waitingLabel={waitingLabel}
-            canContinueAfterStop={canContinueAfterStop}
-            onContinueAfterStop={onContinueAfterStop}
+          <ChatBody
+            {...chat}
+            orbHost={orbHost}
+            detailsOpen={detailsOpen}
+            onDetailsOpenChange={setDetailsOpen}
+            composition={composition.composition}
+            canvas={<GravitreAIWorkCanvas executionResult={executionResult} pendingTask={pendingTask} />}
           />
         </div>
-        {showCanvas ? (
-          <GravitreAIWorkCanvas executionResult={executionResult} pendingTask={pendingTask} />
-        ) : null}
-      </div>
-      {composerInStart ? null : <div className="shrink-0 px-3 pb-3 pt-1.5">{composerBlock}</div>}
-      </div>
-      </div>
       </div>
     </GravitreAIWorkspaceShell>
   )

@@ -55,15 +55,13 @@
  * honestly in the Phase 4 delivery report, not silently absorbed.
  */
 
-import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useCallback, useRef, type ReactNode } from "react"
 import { Drawer } from "vaul"
-import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { ChatWindowControls, ChatWindowHeader } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import {
   GRAVITRE_HELPER_PRESENCE_COPY,
-  GRAVITRE_HELPER_PRESENCE_DOT,
   type GravitreHelperPresence,
 } from "@/lib/gravitre-ai-presence"
 
@@ -112,7 +110,11 @@ export interface GravitreAIMobileSheetProps {
    * "Minimize to helper" button or by dragging below the smallest snap
    * point (`vaul`'s own `dismissible` gesture handling). */
   onClose: () => void
+  title?: string | null
   titleAccessory?: ReactNode
+  onNewChat?: () => void
+  /** More of what this window offers, as menu items. */
+  menu?: ReactNode
   /** Leading header control, e.g. the chat history button. */
   leadingAction?: ReactNode
   children: ReactNode
@@ -123,7 +125,10 @@ export function GravitreAIMobileSheet({
   presence,
   onModeChange,
   onClose,
+  title,
   titleAccessory,
+  onNewChat,
+  menu,
   leadingAction,
   children,
 }: GravitreAIMobileSheetProps) {
@@ -179,13 +184,13 @@ export function GravitreAIMobileSheet({
             if (isFullscreen) onModeChange("expanded")
           }}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-[85] flex flex-col overflow-hidden border-t border-divide bg-[color:var(--g-surface-1)] shadow-2xl focus:outline-none",
+            "gc gc-win gc-narrow fixed inset-x-0 bottom-0 z-[85] border-t border-[color:var(--gc-line)] focus:outline-none",
             // vaul's fractional snap points translate by a share of the viewport, so
             // the content must be viewport-tall or a short sheet lands off-screen.
             // The translated-away part is padded out so the composer stays visible.
             isFullscreen
               ? "inset-0 rounded-none"
-              : "h-[100dvh] pb-[var(--snap-point-height,0px)] rounded-t-[var(--g-radius-panel)]",
+              : "h-[100dvh] pb-[var(--snap-point-height,0px)] rounded-t-[18px]",
           )}
           aria-label="Gravitre"
         >
@@ -198,47 +203,34 @@ export function GravitreAIMobileSheet({
               preventCycle
               onClick={cycleUp}
               data-gravitre-mobile-sheet-handle=""
-              className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-[color:var(--g-surface-2)]"
+              className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-[color:var(--gc-line)]"
               aria-label="Expand Gravitre"
             />
           ) : null}
-          <div className="flex shrink-0 items-center justify-between border-b border-divide px-3 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              {leadingAction}
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-                <GravitreMark title="" aria-hidden className="h-2.5 text-current" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-[color:var(--g-text-primary)]">Ask Gravitre</p>
-                {titleAccessory}
-              </div>
-              <span
-                className={cn(
-                  "ml-1 hidden shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-surface-2)] px-1.5 py-0.5 text-[10px] font-medium sm:flex",
-                  copy.tone,
-                )}
-              >
-                <span className={cn("h-1.5 w-1.5 rounded-full", GRAVITRE_HELPER_PRESENCE_DOT[presence])} aria-hidden />
-                {copy.label}
-              </span>
-            </div>
-            {/*
-              Uses the same per-mode manifest as the desktop shells rather than a
-              mobile-specific list, so the two cannot drift. Previously one button
-              here served two different actions via a conditional aria-label, and
-              fullscreen offered no direct route back to the floating window.
-            */}
-            <ChatWindowControls
-              surface={mode}
-              handlers={{
-                expand: () => onModeChange("expanded"),
-                fullscreen: () => onModeChange("fullscreen"),
-                exitFullscreen: () => onModeChange("expanded"),
-                collapseToFloat: () => onModeChange("float"),
-                minimizeToHelper: onClose,
-              }}
-            />
-          </div>
+          {/*
+            Uses the same per-mode manifest as the desktop shells rather than a
+            mobile-specific list, so the two cannot drift.
+          */}
+          <ChatWindowHeader
+            title={title}
+            presence={presence}
+            accessory={titleAccessory}
+            leading={leadingAction}
+            controls={
+              <ChatWindowControls
+                surface={mode}
+                onNewChat={onNewChat}
+                menu={menu}
+                handlers={{
+                  expand: () => onModeChange("expanded"),
+                  fullscreen: () => onModeChange("fullscreen"),
+                  exitFullscreen: () => onModeChange("expanded"),
+                  collapseToFloat: () => onModeChange("float"),
+                  minimizeToHelper: onClose,
+                }}
+              />
+            }
+          />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
         </Drawer.Content>
       </Drawer.Portal>

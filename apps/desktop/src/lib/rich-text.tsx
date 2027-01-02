@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react"
-import { safeLink } from "../lib/links"
+import { safeLink } from "./links"
 
 /** Bold, inline code and links inside one line. Built as elements, never as HTML. */
 function inline(text: string, key: string): ReactNode[] {

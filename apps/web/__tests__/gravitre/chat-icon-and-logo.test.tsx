@@ -13,8 +13,9 @@ describe("chat icon and Gravitre logo", () => {
   it("shows the chat icon on the closed chat button, and the logo only in the open window", () => {
     expect(read("components/gravitre/ai-helper.tsx")).toContain("<NucleoChat")
     expect(read("components/gravitre/ai-helper.tsx")).not.toMatch(/GravitreMark|GravitreOrb/)
-    expect(read("components/gravitre/ai-floating-workspace.tsx")).toContain("<GravitreMark")
-    expect(read("components/gravitre/ai-mobile-sheet.tsx")).toContain("<GravitreMark")
+    expect(read("components/gravitre/chat-window-controls.tsx")).toContain("<GravitreMark")
+    for (const window of ["ai-floating-workspace", "ai-workspace-shell", "ai-mobile-sheet"])
+      expect(read(`components/gravitre/${window}.tsx`)).toContain("<ChatWindowHeader")
   })
 
   it("draws the logo with two bars inside artwork", () => {

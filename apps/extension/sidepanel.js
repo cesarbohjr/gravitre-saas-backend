@@ -39,6 +39,9 @@ const state = {
   mode: "text",
   voice: { status: "idle", heard: "", error: "" },
   error: null,
+  /** The answer being read aloud, and the one just copied. */
+  reading: null,
+  copied: null,
 }
 
 const canApprove = () => !state.caps || state.caps.includes("approve_writes")
@@ -202,6 +205,8 @@ function renderAll() {
   renderHead()
   renderTabs()
   renderBand()
+  const chat = state.view === "ask" && state.mode === "text" && state.ready && state.signedIn && !state.noAccess && !state.offline
+  for (const el of [bodyEl, footEl]) for (const c of ["gc", "gc-narrow", "sp-chat"]) el.classList.toggle(c, chat)
   const briefing = state.view === "briefing" && state.ready && state.signedIn && !state.noAccess && !state.offline && mayBrief()
   // Already open in this workspace: redrawing it would drop what is being typed and read.
   if (briefing && brief?.orgId === state.orgId) return brief.theme(gvIsDark())
@@ -612,10 +617,11 @@ function suggestions() {
 }
 
 function chip(label, run) {
-  return h("button", { class: "chip", style: { paddingLeft: "8px" }, onclick: run }, h("span", { style: { color: "var(--br)", display: "inline-flex" } }, gvIcon("play", 11)), label)
+  return h("button", { class: "gc-chip", onclick: run }, gvIcon("play"), h("span", { class: "ellipsis" }, label))
 }
 
-function sourcesLine(src) {
+/** `chat` is the pill under a written answer; the voice screen keeps its plain line. */
+function sourcesLine(src, chat) {
   if (!src) return null
   const used = Array.isArray(src.used) ? src.used : []
   const skipped = (Array.isArray(src.skipped) ? src.skipped : []).reduce((n, s) => n + (Number(s.count) || 0), 0)
@@ -633,8 +639,10 @@ function sourcesLine(src) {
   // What is open stays open when the panel is drawn again.
   return h(
     "details",
-    { class: "src sub xs", open: src.isOpen || null, ontoggle: (e) => (src.isOpen = e.currentTarget.open) },
-    h("summary", {}, apps.slice(0, 3).map((a) => gvBadge(a, 16)), h("span", { style: { marginLeft: "4px" } }, text)),
+    { class: chat ? "gc-srcs" : "src sub xs", open: src.isOpen || null, ontoggle: (e) => (src.isOpen = e.currentTarget.open) },
+    chat
+      ? h("summary", { "data-plain": apps.length ? null : "" }, apps.length ? h("span", { class: "lg", "aria-hidden": "true" }, apps.slice(0, 3).map((a) => h("b", {}, gvProvider(a) ? gvBadge(a, 16, true) : gvIcon("page", 11)))) : null, text)
+      : h("summary", {}, apps.slice(0, 3).map((a) => gvBadge(a, 16)), h("span", { style: { marginLeft: "4px" } }, text)),
     used.map(sourceRow),
   )
 }
@@ -671,85 +679,120 @@ function sourceRow(u) {
   )
 }
 
+const PLAN_STATUS = { staged: "Needs approval", waiting: "Needs approval", failed: "Didn't run", cancelled: "Cancelled", done: "Done" }
+
 function planCard(m) {
   const p = m.plan
-  const steps = h(
-    "div",
-    { class: "plan" },
-    p.steps.map((s, i) => {
-      const app = String(s.action || "").split(".")[0]
-      return h("div", { class: "step" }, h("span", { class: "num" }, String(i + 1)), h("span", { class: "grow" }, s.label), app ? gvBadge(app, 16) : null)
-    }),
-  )
-  const actions = h("div", { class: "row", style: { padding: "8px 12px", borderTop: "1px solid var(--bs)" } })
+  const app = p.steps.map((s) => String(s.action || "").split(".")[0]).find(Boolean)
+  const actions = h("div", { class: "gc-ok-f" })
   const status = p.status
+  const link = (label, onclick) => h("button", { class: "gc-btn", onclick }, label)
   if (status === "staged") {
-    gvAdd(actions, 
-      h("span", { class: "sub xs grow ellipsis" }, [p.steps.length ? `${p.steps.length} ${p.steps.length === 1 ? "step" : "steps"}` : null, p.approvalNeeded ? "1 approval" : null].filter(Boolean).join(" · ")),
-      p.edit ? h("button", { class: "btn btn-sm btn-q", onclick: p.edit }, p.editLabel || "Edit") : null,
-      p.approve ? h("button", { class: "btn btn-sm btn-p", disabled: !p.approve, onclick: () => void p.approve() }, p.approveLabel || "Approve plan") : null,
+    gvAdd(actions,
+      p.approve ? h("button", { class: "gc-btn", "data-kind": "main", onclick: () => void p.approve() }, p.approveLabel || "Approve plan") : null,
+      p.edit ? h("button", { class: "gc-btn", "data-kind": "quiet", onclick: p.edit }, p.editLabel || "Edit") : null,
+      h("span", { class: "note" }, [p.steps.length ? `${p.steps.length} ${p.steps.length === 1 ? "step" : "steps"}` : null, p.approvalNeeded ? "1 approval" : null].filter(Boolean).join(" · ") || "Nothing runs until you approve it"),
     )
-  } else if (status === "running") gvAdd(actions, h("span", { class: "row sub xs grow" }, h("span", { class: "typing" }, h("span"), h("span"), h("span")), "Starting…"))
-  else if (status === "waiting") gvAdd(actions, h("span", { class: "row sub xs grow", style: { gap: "6px" } }, gvIcon("clock", 13), `In approvals · waiting on ${p.waitingOn || "Admins"}`), h("button", { class: "link", onclick: () => setView("approvals") }, "View"))
-  else if (status === "done") gvAdd(actions, gvPill("done"), h("span", { class: "sub xs grow" }, p.note || ""), p.url ? h("button", { class: "link", onclick: () => web(p.url) }, "Open ↗") : null)
-  else if (status === "failed") gvAdd(actions, gvPill("failed"), h("span", { class: "sub xs grow" }, p.note || ""))
-  else if (status === "cancelled") gvAdd(actions, h("span", { class: "sub xs grow" }, "Cancelled. Nothing ran."))
+  } else if (status === "running") gvAdd(actions, thinking("Starting…"))
+  else if (status === "waiting") gvAdd(actions, link("View in Approvals", () => setView("approvals")), h("span", { class: "note" }, `Waiting on ${p.waitingOn || "Admins"}`))
+  else if (status === "done") gvAdd(actions, h("span", null, p.note || "Done."), p.url ? link("Open ↗", () => web(p.url)) : null)
+  else if (status === "failed") gvAdd(actions, h("span", null, p.note || "It didn't run."))
+  else if (status === "cancelled") gvAdd(actions, h("span", null, "Cancelled. Nothing ran."))
   return h(
     "div",
-    { class: "card fade" },
-    h("div", { class: "stack", style: { padding: "10px 12px 8px" } }, h("span", { class: "sub xs" }, p.kicker || "Plan"), h("span", { class: "strong" }, p.title)),
-    p.steps.length ? steps : null,
-    p.rows?.length ? h("div", null, p.rows.map(([k, v]) => h("div", { class: "kv" }, h("span", null, k), h("span", { class: "newv" }, v)))) : null,
+    { class: "gc-ok", "data-status": status },
+    h(
+      "div",
+      { class: "gc-ok-h" },
+      h("span", { class: "ic", "aria-hidden": "true" }, app ? gvBadge(app, 18) : gvIcon("shield", 16)),
+      h("div", null, h("p", null, p.title), h("small", null, p.kicker || "Plan")),
+      PLAN_STATUS[status] ? h("span", { class: "gc-pill", "data-status": status }, PLAN_STATUS[status]) : null,
+    ),
+    h(
+      "div",
+      { class: "gc-ok-b" },
+      p.steps.length ? h("ol", null, p.steps.map((s) => h("li", null, s.label))) : null,
+      p.rows?.length ? h("dl", { class: "gc-rows" }, p.rows.flatMap(([k, v]) => [h("dt", null, k), h("dd", null, v)])) : null,
+    ),
     actions,
   )
 }
 
-function turn(m) {
+function thinking(label) {
+  return h("div", { class: "gc-think", role: "status", "aria-label": label }, h("span", { class: "gc-orb", "aria-hidden": "true" }, h("b"), h("b")), h("span", { class: "gc-shim" }, label))
+}
+
+function answerActions(m, question) {
+  const act = (icon, label, onclick, extra) => h("button", { class: "gc-ico", "aria-label": label, title: label, onclick, ...extra }, gvIcon(icon))
+  const copied = state.copied === m
+  const reading = state.reading === m
+  return [
+    act(copied ? "check" : "copy", copied ? "Copied" : "Copy", async () => {
+      try {
+        await navigator.clipboard.writeText(m.text)
+      } catch {
+        return gvToast("Chrome blocked copying. Select the text instead.")
+      }
+      state.copied = m
+      renderAll()
+    }),
+    question ? act("redo", "Ask again", () => void send(question), { disabled: state.sending }) : null,
+    act(reading ? "stop" : "speak", reading ? "Stop reading" : "Read aloud", () => void readAloud(m)),
+  ]
+}
+
+function turn(m, i) {
   if (m.role === "user") {
-    return h("div", { class: "stack", style: { gap: "4px", alignItems: "flex-end" } }, m.attach ? h("span", { class: "attach" }, gvIcon("sel", 12), "Selection") : null, h("div", { class: "ubub" }, m.text))
+    return h("div", { class: "gc-turn", "data-role": "user" }, m.attach ? h("span", { class: "gc-file" }, gvIcon("sel", 12), "Selection") : null, h("div", { class: "gc-u" }, m.text))
   }
+  const before = state.messages.slice(0, i)
   const id = m.agent || agentIdentity()
+  // Said when the answer comes from someone else than the one before it.
+  const last = before.findLast((x) => x.role === "assistant")
+  const named = last ? (last.agent || agentIdentity()).name !== id.name : id.name !== "Gravitre"
+  const question = before.findLast((x) => x.role === "user")?.text
+  const foot = [sourcesLine(m.sources, true), m.text && !m.plan ? answerActions(m, question) : null].flat().filter(Boolean)
   return h(
     "div",
-    { class: "turn fade" },
-    gvAgentAvatar(id, 22),
-    h(
-      "div",
-      { class: "stack grow", style: { gap: "8px", minWidth: 0 } },
-      h("span", { class: "row xs", style: { gap: "6px" } }, h("span", { class: "strong" }, id.name), h("span", { class: "sub xs" }, id.dept.label)),
-      m.thinking ? h("span", { class: "typing" }, h("span"), h("span"), h("span")) : null,
-      m.text ? h("div", { class: "prose" }, m.text) : null,
-      m.error ? errorLine(m.error) : null,
-      m.plan ? planCard(m) : null,
-      m.handoffUrl ? h("button", { class: "btn btn-sm", style: { alignSelf: "flex-start" }, onclick: () => web(m.handoffUrl) }, "Continue in Gravitre ↗") : null,
-      sourcesLine(m.sources),
-    ),
+    { class: "gc-turn", "data-role": "assistant" },
+    named ? h("p", { class: "gc-note gc-by" }, `${id.name} · ${id.dept.label}`) : null,
+    m.thinking ? thinking("Thinking…") : null,
+    m.text ? h("div", { class: "gc-a" }, gvRich(m.text)) : null,
+    m.error
+      ? h("div", { class: "gc-err", role: "alert" }, gvIcon("alert"), h("div", null, h("b", null, m.errorTitle || "This didn't finish."), ` ${m.error}`), m.again ? h("button", { class: "gc-btn", onclick: m.again }, "Try again") : null)
+      : null,
+    m.plan ? planCard(m) : null,
+    m.handoffUrl ? h("button", { class: "gc-btn gc-web", onclick: () => web(m.handoffUrl) }, "Continue in Gravitre ↗") : null,
+    foot.length ? h("div", { class: "gc-meta" }, foot) : null,
   )
 }
 
 function renderAsk() {
   const parts = []
-  if (state.page && !state.pageOff && !state.messages.length) {
+  const onPage = state.page && !state.pageOff
+  if (onPage && !state.messages.length) {
     parts.push(pageContextCard())
     const sugg = suggestions()
-    if (sugg.length) parts.push(h("div", { class: "stack", style: { gap: "6px" } }, h("span", { class: "sub xs" }, "Suggested for this page"), h("div", { class: "row", style: { flexWrap: "wrap", gap: "6px" } }, sugg.map((s) => chip(s.label, s.run)))))
+    if (sugg.length) parts.push(h("div", { class: "stack", style: { gap: "8px" } }, h("span", { class: "gc-note" }, "Suggested for this page"), h("div", { class: "gc-chips" }, sugg.map((s) => chip(s.label, s.run)))))
   }
-  if (!state.messages.length && !(state.page && !state.pageOff)) {
+  if (!state.messages.length && !onPage) {
+    const waiting = visibleApprovals().length
     parts.push(
       h(
         "div",
-        { class: "empty" },
-        gvAgentAvatar(agentIdentity(), 36),
-        h("b", null, `Ask ${agentName()}`),
-        h("span", null, "About this page, your accounts or your agents' work. Plans wait for your approval before anything runs."),
+        { class: "gc-start" },
+        h("span", { class: "gc-mark" }, gvMark(28, 16, "currentColor")),
+        h("h2", null, "What can I do for you?"),
+        h("p", { class: "ctx" }, "Ask about this page, your accounts or your agents' work. Plans wait for your approval before anything runs."),
+        waiting ? h("button", { class: "gc-wait", onclick: () => setView("approvals") }, `${waiting} ${waiting === 1 ? "approval" : "approvals"} waiting`) : null,
+        state.workflows.length ? h("div", { class: "gc-chips" }, state.workflows.slice(0, 3).map((w) => chip(w.name, () => void proposePlay(w)))) : null,
       ),
     )
-    if (state.workflows.length) parts.push(h("div", { class: "row", style: { flexWrap: "wrap", gap: "6px", justifyContent: "center" } }, state.workflows.slice(0, 3).map((w) => chip(w.name, () => void proposePlay(w)))))
   }
-  parts.push(...state.messages.map(turn))
+  if (state.messages.length) parts.push(h("div", { class: "gc-thread" }, state.messages.map(turn)))
   if (state.error) parts.push(errorLine(state.error))
   gvSet(bodyEl, ...parts)
-  bodyEl.scrollTop = bodyEl.scrollHeight
+  bodyEl.scrollTop = state.messages.length ? bodyEl.scrollHeight : 0
   renderComposer()
 }
 
@@ -769,7 +812,7 @@ function commandItems(q) {
 
 function renderComposer() {
   footEl.classList.remove("hidden")
-  const ta = h("textarea", { class: "ta", rows: "1", placeholder: `Ask ${agentName()}, / for commands, @ for agents`, "aria-label": "Message" })
+  const ta = h("textarea", { rows: "1", placeholder: `Ask ${agentName()} anything`, "aria-label": "Message", title: "/ for commands, @ for agents" })
   ta.value = state.draft
   const fit = () => {
     ta.style.height = "auto"
@@ -793,6 +836,7 @@ function renderComposer() {
   }
   ta.addEventListener("input", () => {
     state.draft = ta.value
+    sendBtn.disabled = state.sending || !ta.value.trim()
     fit()
     if (ta.value === "@") {
       ta.value = ""
@@ -814,12 +858,12 @@ function renderComposer() {
       void send(ta.value)
     }
   })
-  const atBtn = h("button", { class: "ib", "aria-label": "Choose an agent", title: "@ for agents" }, h("span", { class: "mono", style: { fontSize: "13px" } }, "@"))
+  const atBtn = h("button", { class: "gc-tb", "aria-label": "Choose an agent", title: "@ for agents" }, h("span", { class: "mono" }, "@"))
   atBtn.addEventListener("click", () => agentMenu(atBtn))
   const slash = h(
     "button",
     {
-      class: "ib",
+      class: "gc-tb",
       "aria-label": "Commands",
       title: "/ for commands",
       onclick: () => {
@@ -829,13 +873,12 @@ function renderComposer() {
         showMenu()
       },
     },
-    h("span", { class: "mono", style: { fontSize: "13px" } }, "/"),
+    h("span", { class: "mono" }, "/"),
   )
   const selBtn = h(
     "button",
     {
-      class: `chip${state.attach ? "" : ""}`,
-      style: { height: "26px", paddingLeft: "8px", background: state.attach ? "var(--brs)" : "", color: state.attach ? "var(--brk)" : "", borderColor: state.attach ? "transparent" : "" },
+      class: "gc-tb",
       "aria-pressed": state.attach ? "true" : "false",
       title: state.attach ? state.attach.slice(0, 200) : "Attach the text selected on the page",
       onclick: async () => {
@@ -848,22 +891,17 @@ function renderComposer() {
         renderComposer()
       },
     },
-    gvIcon("sel", 13),
+    gvIcon("sel"),
     "Selection",
   )
-  const mode = h(
-    "div",
-    { class: "mode", role: "radiogroup", "aria-label": "Mode" },
-    h("button", { class: state.mode === "text" ? "on" : "", role: "radio", "aria-checked": state.mode === "text" ? "true" : "false", onclick: () => setMode("text") }, gvIcon("text", 12), "Text"),
-    h("button", { class: state.mode === "voice" ? "on" : "", role: "radio", "aria-checked": state.mode === "voice" ? "true" : "false", onclick: () => setMode("voice") }, gvIcon("voice", 12), "Voice"),
-  )
-  const sendBtn = h("button", { class: "ib send", "aria-label": "Send", disabled: state.sending, onclick: () => void send(ta.value) }, gvIcon("up", 15))
-  const composer = h("div", { class: "composer" }, ta, h("div", { class: "row", style: { gap: "4px" } }, atBtn, slash, state.page && !state.pageOff ? selBtn : null, h("span", { class: "grow" }), mode, sendBtn))
+  const talk = h("button", { class: "gc-tb gc-wave", "aria-label": "Talk", title: "Talk", onclick: () => setMode("voice") }, gvIcon("wave"))
+  const sendBtn = h("button", { class: "gc-go", "aria-label": "Send", disabled: state.sending || !state.draft.trim(), onclick: () => void send(ta.value) }, gvIcon("up"))
+  const composer = h("div", { class: "gc-cmp" }, ta, h("div", { class: "gc-cmp-r" }, atBtn, slash, state.page && !state.pageOff ? selBtn : null, h("span", { class: "grow" }), talk, sendBtn))
   gvSet(footEl, 
     composer,
     h(
       "div",
-      { class: "row sub xs", style: { padding: "6px 2px 0" } },
+      { class: "gc-fine row" },
       h("span", { class: "grow" }, "Saved to your conversations"),
       h("button", { class: "mlink xs", onclick: () => web(state.conversationId ? `/ai?c=${encodeURIComponent(state.conversationId)}` : "/ai") }, "Continue on web ↗"),
     ),
@@ -879,6 +917,9 @@ function pageContextForChat(plain) {
   return { url: state.page.url, context: ctx }
 }
 
+/** Gravitre turned the message away before doing anything, so sending it again can't do the work twice. */
+const wasRefused = (res) => res.status >= 400 && res.status < 500 && res.status !== 408
+
 async function send(raw, opts = {}) {
   const text = String(raw || "").trim()
   if (!text || state.sending) return
@@ -886,7 +927,9 @@ async function send(raw, opts = {}) {
   state.error = null
   state.draft = ""
   const page = pageContextForChat(opts.plain)
-  state.messages.push({ role: "user", text, attach: Boolean(state.attach && !state.pageOff) })
+  const asked = { role: "user", text, attach: Boolean(state.attach && !state.pageOff) }
+  state.messages.push(asked)
+  const attached = state.attach
   state.attach = ""
   const reply = { role: "assistant", thinking: true, agent: agentIdentity() }
   state.messages.push(reply)
@@ -904,7 +947,20 @@ async function send(raw, opts = {}) {
   reply.thinking = false
   state.sending = false
   if (!res.ok) {
-    reply.error = res.offline ? "You're offline. Try again when you're back online." : res.error || "Couldn't reach Gravitre"
+    reply.error = res.error || "Couldn't reach Gravitre"
+    if (wasRefused(res)) {
+      reply.errorTitle = "This wasn't sent."
+      if (res.status !== 403) {
+        reply.again = () => {
+          state.messages = state.messages.filter((m) => m !== reply && m !== asked)
+          state.attach = attached
+          void send(text, opts)
+        }
+      }
+    } else {
+      reply.errorTitle = "Not confirmed."
+      reply.error = res.offline || !res.status ? "The answer didn't come back. Your message may have arrived. Check this conversation and Approvals before asking again." : `${reply.error.replace(/[.\s]*$/, ".")} Check this conversation and Approvals before asking again.`
+    }
     if (res.code === "not_authenticated") return void load()
   } else {
     const r = res.result || {}
@@ -1082,6 +1138,7 @@ function setMode(mode) {
 }
 
 function stopVoice() {
+  state.reading = null
   try {
     recognition?.abort()
   } catch {
@@ -1135,16 +1192,11 @@ function listen() {
   }
 }
 
-async function speak(text) {
-  state.voice = { ...state.voice, status: "speaking" }
-  renderAll()
-  const done = () => {
-    if (state.mode !== "voice") return
-    state.voice = { ...state.voice, status: "idle" }
-    renderAll()
-  }
+/** Says it in the workspace's voice, or the browser's when that is off. */
+async function sayAloud(text, done, wanted) {
   if (voiceEnabled) {
     const res = await gvSend({ type: "VOICE_TTS", text: text.slice(0, 1200), agentId: agent()?.id || null })
+    if (!wanted()) return // Stopped, or another screen opened, while it was being made.
     if (res.ok && res.audioBase64) {
       audio = new Audio(`data:${res.contentType || "audio/mpeg"};base64,${res.audioBase64}`)
       audio.onended = done
@@ -1157,6 +1209,35 @@ async function speak(text) {
     u.onend = done
     window.speechSynthesis.speak(u)
   } else done()
+}
+
+async function speak(text) {
+  state.voice = { ...state.voice, status: "speaking" }
+  renderAll()
+  await sayAloud(text, () => {
+    if (state.mode !== "voice") return
+    state.voice = { ...state.voice, status: "idle" }
+    renderAll()
+  }, () => state.mode === "voice")
+}
+
+/** Reads one written answer; pressed again, or on another answer, it stops. */
+async function readAloud(m) {
+  const stop = state.reading === m
+  stopVoice()
+  if (stop) return renderAll()
+  state.reading = m
+  renderAll()
+  if (voiceEnabled == null) {
+    const r = await gvSend({ type: "VOICE_STATUS" })
+    voiceEnabled = Boolean(r.ok && r.enabled)
+    if (state.reading !== m) return
+  }
+  await sayAloud(m.text, () => {
+    if (state.reading !== m) return
+    state.reading = null
+    renderAll()
+  }, () => state.reading === m)
 }
 
 function renderVoice() {
@@ -1471,8 +1552,8 @@ function renderBriefing() {
     open: (to) => void openScoped(to),
   }
   brief = { orgId, ...window.GvBriefing.mount(el, host, gvIsDark()) }
-  const box = h("input", { class: "sp-ask-in", type: "text", placeholder: "Ask about this briefing", "aria-label": "Ask about this briefing", autocomplete: "off" })
-  const form = h("form", { class: "sp-ask" }, box, h("button", { class: "ib send", type: "submit", "aria-label": "Send" }, gvIcon("up", 15)))
+  const box = h("input", { type: "text", placeholder: "Ask about this briefing", "aria-label": "Ask about this briefing", autocomplete: "off" })
+  const form = h("form", { class: "gc gc-ask" }, box, h("button", { class: "gc-go", type: "submit", "aria-label": "Send" }, gvIcon("up")))
   form.addEventListener("submit", (e) => {
     e.preventDefault()
     const text = box.value.trim()

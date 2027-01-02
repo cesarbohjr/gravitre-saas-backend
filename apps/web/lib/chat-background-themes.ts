@@ -82,7 +82,8 @@ export const CHAT_BACKGROUND_THEMES: ChatBackgroundTheme[] = [
   },
 ]
 
-export const DEFAULT_CHAT_BACKGROUND: ChatBackgroundId = "marketing"
+/** Plain is the approved Chat design. A pattern someone picked stays theirs. */
+export const DEFAULT_CHAT_BACKGROUND: ChatBackgroundId = "plain"
 
 /** Tile size in px, matching the design handoff (desktop / mobile). */
 export const CHAT_PATTERN_TILE_PX = { desktop: 234, mobile: 180 } as const

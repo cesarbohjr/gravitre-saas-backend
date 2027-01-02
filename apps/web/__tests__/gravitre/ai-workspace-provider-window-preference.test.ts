@@ -55,11 +55,11 @@ function mount() {
 }
 
 describe("provider window preference", () => {
-  it("first launcher open uses the contextual default (floating on an operating page)", () => {
+  it("first launcher open uses the contextual default (the centred window on an operating page)", () => {
     const sink = mount()
     act(() => sink.value!.restoreFromHelper())
     expect(sink.value!.floatWorkspaceOpen).toBe(true)
-    expect(sink.value!.presentationMode).toBe("floating")
+    expect(sink.value!.presentationMode).toBe("expanded")
   })
 
   it("contextual default is docked on expert workspaces", () => {

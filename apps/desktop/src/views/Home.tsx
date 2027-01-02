@@ -5,7 +5,7 @@ import { AgentAvatar, ErrorLine, Icon, Logo, MOD, Section } from "../ui"
 import { askedFor, rowMeta, waitingLine } from "../lib/decision"
 import { clock, dayLabel, greeting, percentDone, progressLine } from "../lib/model"
 import { identityOf, type AgentIdentity } from "../lib/identity"
-import { AgentChip, ModeSwitch } from "../components/Composer"
+import { AgentChip, Composer } from "../components/Composer"
 
 export const STARTERS = [
   "What changed since yesterday?",
@@ -165,35 +165,8 @@ export function Home() {
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
             <section className="card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, padding: "0 2px" }}>Ask anything</h2>
-              <div className="composer">
-                <label htmlFor="home-ask" className="sr">
-                  Ask anything
-                </label>
-                <textarea
-                  id="home-ask"
-                  className="ta"
-                  rows={2}
-                  placeholder="What changed in my pipeline since Monday?"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault()
-                      ask(draft)
-                    }
-                  }}
-                />
-                {/* At the window's minimum width this column is narrower than chip + mode + send: the
-                    controls wrap under the chip instead of pushing Ask past the edge. */}
-                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                  <AgentChip />
-                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-                    <ModeSwitch onVoice={() => go("voice")} />
-                    <button className="ib send" aria-label="Ask" disabled={!draft.trim()} onClick={() => ask(draft)}>
-                      <Icon name="up" size={15} strokeWidth={2} />
-                    </button>
-                  </span>
-                </div>
+              <div className="gc gcd-home">
+                <Composer id="home-ask" value={draft} onChange={setDraft} onSend={() => ask(draft)} placeholder="What changed in my pipeline since Monday?" onVoice={() => go("voice")} leading={<AgentChip chat />} />
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {STARTERS.slice(0, 2).map((t) => (

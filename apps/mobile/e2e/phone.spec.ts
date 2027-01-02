@@ -119,7 +119,7 @@ test("doubled text size still fits: the tab bar wraps instead of scrolling sidew
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
   expect(scrollWidth, "no sideways scrolling at 200% text").toBeLessThanOrEqual(innerWidth)
   const tabs = await page.locator("nav.tabs button").evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { right: r.right, h: r.height } }))
-  expect(tabs).toHaveLength(4)
+  expect(tabs).toHaveLength(5)
   for (const t of tabs) { expect(t.right).toBeLessThanOrEqual(innerWidth); expect(t.h).toBeGreaterThanOrEqual(44) }
   expect(foreign).toEqual([])
 })
@@ -368,4 +368,32 @@ test("Settings light/dark picker overrides the phone, is accessible either way, 
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+test("the message box keeps one shape, from a new chat to an answer that didn't come", async ({ page }) => {
+  const { foreign } = watch(page)
+  await fakeCore(page, foreign)
+  await page.route(`${API}/api/conversations`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(route.request().method() === "POST" ? { ...conversation, id: "c-1" } : { conversations: [conversation] }) }))
+  await page.goto("/e2e/harness.html")
+  await page.locator("nav.tabs").getByRole("button", { name: "Ask", exact: true }).click()
+  await page.getByRole("button", { name: /^New (conversation|chat)$/ }).click()
+  const box = () => page.evaluate(() => {
+    const b = document.querySelector(".gc-cmp")!.getBoundingClientRect()
+    const g = document.querySelector(".gc-go")!
+    const s = g.getBoundingClientRect()
+    return { left: b.left, right: innerWidth - b.right, width: b.width, height: b.height, round: getComputedStyle(g).borderRadius, button: [s.width, s.height], gaps: [b.right - s.right, b.bottom - s.bottom, s.top - b.top] }
+  })
+  await expect(page.getByRole("heading", { name: "What can I do for you?" })).toBeVisible()
+  await check(page, "New chat")
+  const start = await box()
+  expect(start.left).toBeCloseTo(start.right, 1)
+  expect(start.round).toBe("50%")
+  expect(start.button[0]).toBe(start.button[1])
+  expect(new Set(start.gaps.map(Math.round)).size, "the same space above, beside and below it").toBe(1)
+  await page.getByPlaceholder("Ask Gravitre").fill("How many are overdue?")
+  await page.getByRole("button", { name: "Send" }).click()
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible()
+  await expect(page.locator(".gc-u")).toContainText("How many are overdue?")
+  expect(await box()).toEqual(start)
+  await check(page, "After asking")
 })

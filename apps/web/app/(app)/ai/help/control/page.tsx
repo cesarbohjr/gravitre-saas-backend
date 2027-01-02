@@ -65,7 +65,7 @@ export default function HowGravitreKeepsYouInControlPage() {
           <li className="space-y-1.5">
             <h2 className="text-sm font-semibold text-foreground">Every answer says what it used</h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Why this answer? under a reply lists the sources it drew on and anything it left out.{" "}
+              Why this answer? (the i button under a reply) lists the sources it drew on and anything it left out.{" "}
               <Link href="/ai/help/context" className="text-foreground underline-offset-2 hover:underline">
                 How Gravitre uses your context
               </Link>{" "}

@@ -23,77 +23,25 @@
  * not Expanded/Fullscreen's.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { History } from "lucide-react"
-import type { ChatSurfaceVoiceProps } from "@/lib/voice-duplex-controls"
 import { GravitreAIMobileSheet, type GravitreAIMobileSheetMode } from "@/components/gravitre/ai-mobile-sheet"
 import { GravitreAIContextIndicator } from "@/components/gravitre/ai-context-indicator"
 import { GravitreAIWorkCanvas } from "@/components/gravitre/ai-work-canvas"
-import { hasWorkArtifact, shouldRevealInspector } from "@/lib/gravitre-command-os"
 import { TaskSidePanel } from "@/components/gravitre/assistant/task-side-panel"
-import {
-  GravitreAIConversationComposer,
-  GravitreAIConversationTranscript,
-  type GravitreAIConversationTranscriptProps,
-} from "@/components/gravitre/ai-conversation-core"
-import type { UIMessage } from "ai"
-import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
-import { GravitreAIRuntimeDetails } from "@/components/gravitre/ai-runtime-details"
-import { deriveAiRuntimeState, isApprovalPanelVisible } from "@/lib/gravitre-ai-runtime-state"
-import { AiStartingState } from "./ai-starting-state"
+import { isApprovalPanelVisible } from "@/lib/gravitre-ai-runtime-state"
+import { hasWorkArtifact, shouldRevealInspector } from "@/lib/gravitre-command-os"
 import { AiMissionSpine, deriveMissionStages } from "./ai-mission-spine"
+import { ChatBody, ChatToolItems, chatRuntimeState, useOrbHost, type ChatSurfaceProps } from "./chat-body"
 
-export interface GravitreAIMobileSheetBridgeProps {
+export type GravitreAIMobileSheetBridgeProps = ChatSurfaceProps & {
   mode: GravitreAIMobileSheetMode
   presence: GravitreHelperPresence
   onModeChange: (mode: GravitreAIMobileSheetMode) => void
   onClose: () => void
-
-  // Transcript — same values AiWorkspace's inline transcript already uses.
-  messages: UIMessage[]
-  showWaiting?: boolean
-  isStreaming?: boolean
-  status: "ready" | "submitted" | "streaming" | "error"
-  isBusy?: boolean
-  agentStatusLabel?: string
-  /** What the last answer was built from. Shown under it, as on the full page. */
-  explainability?: GravitreAIConversationTranscriptProps["explainability"]
-  contextExplanation?: GravitreAIConversationTranscriptProps["contextExplanation"]
-  contextSources?: GravitreAIConversationTranscriptProps["contextSources"]
-  dialogueMode?: string | null
-  executionResult?: ChatExecutionResult | null
-  pendingTask?: ChatPendingTask | null
   progressSteps?: string[] | null
-  confirmExecuting?: boolean
-  onConfirmExecution?: () => void
-  onRejectExecution?: () => void
-  onModifyExecution?: () => void
-  canApprove?: boolean
-  conversationId?: string | null
-  conversationTitle?: string
-  onRegenerate?: (assistantMessageId: string) => void
-  assistantLabel?: string
-  waitingLabel?: string
-  canContinueAfterStop?: boolean
-  onContinueAfterStop?: () => void
-
-  // Composer — same values AiWorkspace's inline composer already uses.
-  input: string
-  onInputChange: (value: string) => void
-  onSubmit: () => void
-  canSubmit: boolean
-  disabled?: boolean
-  composerIsStreaming?: boolean
-  onStop?: () => void
-  voiceEntitled: boolean
-  placeholder?: string
-  inputRef?: RefObject<HTMLTextAreaElement | null>
-  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void
-  /** Live voice-to-voice; previously omitted, leaving this surface voice-less. */
-  voice?: ChatSurfaceVoiceProps
-
-  children?: ReactNode
   /** Conversation history drawer (the same list the full page shows). */
   historyPanel?: ReactNode
   onOpenHistory?: () => void
@@ -104,91 +52,36 @@ export function GravitreAIMobileSheetBridge({
   presence,
   onModeChange,
   onClose,
-  messages,
-  showWaiting,
-  isStreaming,
-  status,
-  isBusy,
-  agentStatusLabel,
-  explainability,
-  contextExplanation,
-  contextSources,
-  dialogueMode,
-  executionResult,
-  pendingTask,
   progressSteps,
-  confirmExecuting,
-  onConfirmExecution,
-  onRejectExecution,
-  onModifyExecution,
-  canApprove,
-  conversationId,
-  conversationTitle,
-  onRegenerate,
-  assistantLabel,
-  waitingLabel,
-  canContinueAfterStop,
-  onContinueAfterStop,
-  input,
-  onInputChange,
-  onSubmit,
-  canSubmit,
-  disabled,
-  composerIsStreaming,
-  onStop,
-  voiceEntitled,
-  placeholder,
-  inputRef,
-  onKeyDown,
-  voice,
   historyPanel,
   onOpenHistory,
+  ...chat
 }: GravitreAIMobileSheetBridgeProps) {
-  const bodyRef = useRef<HTMLDivElement | null>(null)
-  // State, not a ref: the drawer mounts its content after this component's first effects run.
-  const [transcriptScroller, setTranscriptScroller] = useState<HTMLDivElement | null>(null)
-  const [orbHost, setOrbHost] = useState<HTMLDivElement | null>(null)
+  // The voice screen fills the sheet, not the message box.
+  const [orbHost, setOrbHost] = useOrbHost()
   const [mobileFocus, setMobileFocus] = useState<"conversation" | "work" | "inspect">("conversation")
-  useEffect(() => {
-    setOrbHost(bodyRef.current)
-  }, [])
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [progressOpen, setProgressOpen] = useState(false)
+  const state = chatRuntimeState(chat)
 
-  const showWork = hasWorkArtifact({ executionResult, pendingTask })
-  const showInspect = shouldRevealInspector({ progressSteps, pendingTask })
+  const showWork = hasWorkArtifact({ executionResult: chat.executionResult, pendingTask: chat.pendingTask })
+  const showInspect = shouldRevealInspector({ progressSteps, pendingTask: chat.pendingTask })
   // The approve/reject card lives in the transcript; the overlay would cover it.
-  const approvalVisible = isApprovalPanelVisible({ dialogueMode, pendingTask })
+  const approvalVisible = isApprovalPanelVisible({ dialogueMode: chat.dialogueMode, pendingTask: chat.pendingTask })
   useEffect(() => {
-    if (!approvalVisible || !transcriptScroller) return
+    if (!approvalVisible) return
     const frame = requestAnimationFrame(() => {
-      transcriptScroller.scrollTop = transcriptScroller.scrollHeight
+      const thread = orbHost?.querySelector("[data-chat-scroll]")
+      if (thread) thread.scrollTop = thread.scrollHeight
     })
     return () => cancelAnimationFrame(frame)
-  }, [approvalVisible, pendingTask, transcriptScroller])
+  }, [approvalVisible, chat.pendingTask, orbHost])
   useEffect(() => {
-    if (approvalVisible) setMobileFocus("conversation")
-    else if (showInspect) setMobileFocus("inspect")
-    else if (showWork) setMobileFocus("work")
-    else setMobileFocus("conversation")
+    // An approval is decided in the conversation, and a view with nothing left in it closes.
+    setMobileFocus((focus) =>
+      !approvalVisible && ((focus === "inspect" && showInspect) || (focus === "work" && showWork)) ? focus : "conversation",
+    )
   }, [approvalVisible, showInspect, showWork])
-
-  const runtimeState = deriveAiRuntimeState({
-    status,
-    isStreaming,
-    isBusy,
-    dialogueMode,
-    pendingTask,
-    executionResult,
-    confirmExecuting,
-    canApprove,
-    canContinueAfterStop,
-  })
-  const missionStages = deriveMissionStages({
-    messages,
-    runtimeState,
-    progressSteps: progressSteps ?? null,
-    pendingTask,
-    executionResult,
-  })
 
   return (
     <GravitreAIMobileSheet
@@ -196,114 +89,71 @@ export function GravitreAIMobileSheetBridge({
       presence={presence}
       onModeChange={onModeChange}
       onClose={onClose}
-      titleAccessory={<GravitreAIContextIndicator className="mt-0.5" />}
+      title={chat.conversationTitle}
+      titleAccessory={<GravitreAIContextIndicator />}
+      onNewChat={chat.tools?.onNewChat}
       leadingAction={
         onOpenHistory ? (
-          <button
-            type="button"
-            onClick={onOpenHistory}
-            aria-label="Chat history"
-            className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[color:var(--g-text-muted)] hover:bg-[color:var(--g-surface-1)] hover:text-foreground"
-          >
-            <History className="h-4 w-4" aria-hidden />
+          <button type="button" onClick={onOpenHistory} aria-label="Chat history" className="gc-ico -ml-2">
+            <History aria-hidden />
           </button>
         ) : null
       }
+      menu={
+        <>
+          {showInspect ? <DropdownMenuItem onSelect={() => setMobileFocus("inspect")}>Show the steps</DropdownMenuItem> : null}
+          {showWork ? <DropdownMenuItem onSelect={() => setMobileFocus("work")}>Show the work</DropdownMenuItem> : null}
+          {chat.messages.length ? (
+            <DropdownMenuItem onSelect={() => setProgressOpen((open) => !open)}>
+              {progressOpen ? "Hide request progress" : "Show request progress"}
+            </DropdownMenuItem>
+          ) : null}
+          <ChatToolItems tools={chat.tools} state={state} onDetails={() => setDetailsOpen(true)} />
+        </>
+      }
     >
       {historyPanel}
-      {/* Positioned wrapper so the contained orb fills the sheet, not the composer. */}
-      <div ref={bodyRef} className="relative flex min-h-0 flex-1 flex-col">
-      <GravitreAIRuntimeDetails
-        inspectorSide="bottom"
-        conversationId={conversationId}
-        messages={messages}
-        executionResult={executionResult}
-        pendingTask={pendingTask}
-        state={runtimeState}
-      />
-      {messages.length === 0 ? null : <AiMissionSpine stages={missionStages} />}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={setTranscriptScroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        {messages.length === 0 && !showWaiting && !isStreaming ? (
-          <AiStartingState onInputChange={onInputChange} inputRef={inputRef} />
+      <div ref={setOrbHost} className="relative flex min-h-0 flex-1 flex-col">
+        {progressOpen && chat.messages.length ? (
+          <AiMissionSpine
+            stages={deriveMissionStages({
+              messages: chat.messages,
+              runtimeState: state,
+              progressSteps: progressSteps ?? null,
+              pendingTask: chat.pendingTask,
+              executionResult: chat.executionResult,
+            })}
+          />
         ) : null}
-        <GravitreAIConversationTranscript
-          routeKey="/ai"
-          messages={messages}
-          showWaiting={showWaiting}
-          isStreaming={isStreaming}
-          status={status}
-          isBusy={isBusy}
-          agentStatusLabel={agentStatusLabel}
-          explainability={explainability}
-          contextExplanation={contextExplanation}
-          contextSources={contextSources}
-          dialogueMode={dialogueMode}
-          executionResult={executionResult}
-          pendingTask={pendingTask}
-          confirmExecuting={confirmExecuting}
-          onConfirmExecution={onConfirmExecution}
-          onRejectExecution={onRejectExecution}
-          onModifyExecution={onModifyExecution}
-          canApprove={canApprove}
-          conversationId={conversationId}
-          conversationTitle={conversationTitle}
-          onRegenerate={onRegenerate}
-          assistantLabel={assistantLabel}
-          waitingLabel={waitingLabel}
-          canContinueAfterStop={canContinueAfterStop}
-          onContinueAfterStop={onContinueAfterStop}
+        <ChatBody
+          {...chat}
+          narrow
+          orbHost={orbHost}
+          inspectorSide="bottom"
+          detailsOpen={detailsOpen}
+          onDetailsOpenChange={setDetailsOpen}
+          overlay={
+            mobileFocus === "conversation" ? null : (
+              <div className="absolute inset-0 z-10 overflow-y-auto border-t border-[color:var(--gc-line)] bg-[color:var(--gc-bg)] p-4">
+                <button type="button" className="gc-btn" onClick={() => setMobileFocus("conversation")}>
+                  Back to conversation
+                </button>
+                <div className="mt-3">
+                  {mobileFocus === "inspect" ? (
+                    <TaskSidePanel
+                      conversationId={chat.conversationId}
+                      progressSteps={progressSteps}
+                      pendingTask={chat.pendingTask}
+                      className="flex"
+                    />
+                  ) : (
+                    <GravitreAIWorkCanvas executionResult={chat.executionResult} pendingTask={chat.pendingTask} />
+                  )}
+                </div>
+              </div>
+            )
+          }
         />
-      </div>
-      <div className="shrink-0 border-t border-divide p-2.5">
-        <GravitreAIConversationComposer
-          input={input}
-          onInputChange={onInputChange}
-          onSubmit={onSubmit}
-          canSubmit={canSubmit}
-          showSubmit
-          disabled={disabled}
-          isStreaming={composerIsStreaming}
-          onStop={onStop}
-          voiceEntitled={voiceEntitled}
-          placeholder={placeholder}
-          agentLabel={assistantLabel}
-          activityLabel={agentStatusLabel}
-          inputRef={inputRef}
-          onKeyDown={onKeyDown}
-          bordered={false}
-          {...voice}
-          voiceOrbVariant="contained"
-          voiceOrbContainer={orbHost}
-        />
-      </div>
-      {mobileFocus !== "conversation" ? (
-        <div
-          className="absolute inset-x-0 bottom-0 top-2 overflow-y-auto border-t border-divide bg-[color:var(--g-canvas)] p-4"
-          style={{ boxShadow: "var(--g-shadow-elevated)" }}
-        >
-          <button
-            type="button"
-            className="text-xs text-[color:var(--g-text-muted)]"
-            onClick={() => setMobileFocus("conversation")}
-          >
-            Back to conversation
-          </button>
-          {mobileFocus === "inspect" ? (
-            <TaskSidePanel
-              conversationId={conversationId}
-              progressSteps={progressSteps}
-              pendingTask={pendingTask}
-              className="mt-3 flex"
-            />
-          ) : (
-            <div className="mt-3">
-              <GravitreAIWorkCanvas executionResult={executionResult} pendingTask={pendingTask} />
-            </div>
-          )}
-        </div>
-      ) : null}
-      </div>
       </div>
     </GravitreAIMobileSheet>
   )

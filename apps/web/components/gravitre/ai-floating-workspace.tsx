@@ -48,7 +48,6 @@
  * unchanged — the one already-approved Lucide exception.
  */
 
-import { GravitreMark } from "@/components/brand/gravitre-mark"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type PropsWithChildren, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { motion, useDragControls, useMotionValue, useReducedMotion } from "framer-motion"
@@ -56,15 +55,11 @@ import { motion, useDragControls, useMotionValue, useReducedMotion } from "frame
 // resize-handle affordance (Phase 3) — do not replace it (see the
 // architecture doc's C1 audit and this phase's own instructions).
 import { GripVertical } from "lucide-react"
-import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { ChatWindowControls, ChatWindowHeader } from "@/components/gravitre/chat-window-controls"
 import { cn } from "@/lib/utils"
-import {
-  GRAVITRE_HELPER_PRESENCE_COPY,
-  GRAVITRE_HELPER_PRESENCE_DOT,
-  type GravitreHelperPresence,
-} from "@/lib/gravitre-ai-presence"
+import type { GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
 import { useWindowResize, type WindowSize } from "@/hooks/use-window-resize"
-import { WINDOW_CHROME, TYPE, MOTION } from "@/lib/design-system"
+import { MOTION } from "@/lib/design-system"
 import { GRAVITRE_AI_WORKSPACE_LAYOUT_ID } from "@/lib/gravitre-ai-presentation"
 import {
   clampFloatSize,
@@ -101,11 +96,15 @@ export type GravitreFloatingWorkspaceProps = PropsWithChildren<{
   placement?: "window" | "docked"
   /** Compact is the small default window; floating opens larger. */
   variant?: "compact" | "floating"
+  title?: string | null
   titleAccessory?: ReactNode
+  onNewChat?: () => void
+  /** More of what this window offers, as menu items. */
+  menu?: ReactNode
 }>
 
-/** Default size for the larger `floating` variant when no geometry is stored. */
-export const GRAVITRE_FLOATING_VARIANT_DEFAULT_SIZE: WindowSize = { width: 640, height: 640 }
+/** Default size for the `floating` variant when no geometry is stored. */
+export const GRAVITRE_FLOATING_VARIANT_DEFAULT_SIZE: WindowSize = { width: 440, height: 680 }
 
 /** Body attribute that reserves page space for the dock on md+ (see globals.css). */
 export const GRAVITRE_WM_DOCKED_BODY_ATTR = "data-gravitre-wm-docked"
@@ -119,7 +118,10 @@ export function GravitreFloatingWorkspace({
   onUndock,
   placement = "window",
   variant = "compact",
+  title,
   titleAccessory,
+  onNewChat,
+  menu,
   children,
 }: GravitreFloatingWorkspaceProps) {
   const docked = placement === "docked"
@@ -254,8 +256,6 @@ export function GravitreFloatingWorkspace({
     bottom: 0,
   }
 
-  const copy = GRAVITRE_HELPER_PRESENCE_COPY[presence]
-
   return createPortal(
     <motion.div
       ref={frameRef}
@@ -283,11 +283,10 @@ export function GravitreFloatingWorkspace({
       exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
       transition={{ duration: reduceMotion ? 0 : MOTION.major, ease: [0.22, 1, 0.36, 1] }}
       className={cn(
-        "pointer-events-auto fixed z-[85] flex flex-col overflow-hidden",
-        WINDOW_CHROME.frame,
+        "gc gc-win gc-narrow pointer-events-auto fixed z-[85]",
         docked
-          ? "inset-y-0 right-0 rounded-none border-y-0 border-r-0"
-          : "left-4 max-h-[min(100dvh-2rem,760px)] md:left-[calc(var(--np-sidebar-rail)+12px)] md:[:root:has([data-nav-expanded=true])_&]:left-[calc(var(--np-sidebar)+12px)]",
+          ? "gc-side inset-y-0 right-0"
+          : "gc-float left-4 max-h-[min(100dvh-2rem,760px)] md:left-[calc(var(--np-sidebar-rail)+12px)] md:[:root:has([data-nav-expanded=true])_&]:left-[calc(var(--np-sidebar)+12px)]",
       )}
       data-gravitre-float-workspace=""
       data-gravitre-wm-placement={docked ? "docked" : "window"}
@@ -296,45 +295,28 @@ export function GravitreFloatingWorkspace({
       role="region"
       aria-label={docked ? "Gravitre, docked" : "Gravitre"}
     >
-      <div
+      <ChatWindowHeader
+        title={title}
+        presence={presence}
+        accessory={titleAccessory}
         onPointerDown={onHeaderPointerDown}
         data-window-drag-handle={docked ? undefined : ""}
-        className={cn(
-          WINDOW_CHROME.header,
-          "justify-between gap-2",
-          !docked && "cursor-grab select-none active:cursor-grabbing",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          {docked ? null : <GripVertical className="h-3.5 w-3.5 text-[color:var(--g-text-muted)]" aria-hidden />}
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--np-radius-sm)] bg-[color:var(--g-brand-soft)] text-[color:var(--g-brand)]">
-            <GravitreMark title="" aria-hidden className="h-2.5 text-current" />
-          </span>
-          <div className="min-w-0">
-            <p className={cn(TYPE.cardTitle, "truncate")}>Ask Gravitre</p>
-            {titleAccessory}
-          </div>
-          <span
-            className={cn(
-              "ml-1 hidden shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-surface-2)] px-1.5 py-0.5 text-[10px] font-medium sm:flex",
-              copy.tone,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", GRAVITRE_HELPER_PRESENCE_DOT[presence])} aria-hidden />
-            {copy.label}
-          </span>
-        </div>
-        <ChatWindowControls
-          surface={docked ? "docked" : "float"}
-          handlers={{
-            expand: onExpand,
-            fullscreen: onEnterFullscreen,
-            minimizeToHelper: onClose,
-            dock: onDock,
-            undock: onUndock,
-          }}
-        />
-      </div>
+        className={docked ? undefined : "cursor-grab select-none active:cursor-grabbing"}
+        controls={
+          <ChatWindowControls
+            surface={docked ? "docked" : "float"}
+            onNewChat={onNewChat}
+            menu={menu}
+            handlers={{
+              expand: onExpand,
+              fullscreen: onEnterFullscreen,
+              minimizeToHelper: onClose,
+              dock: onDock,
+              undock: onUndock,
+            }}
+          />
+        }
+      />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
       {docked ? null : (
         <>
@@ -350,12 +332,15 @@ export function GravitreFloatingWorkspace({
       <div
         role="separator"
         aria-label="Resize Gravitre window"
+        aria-valuenow={Math.round(size.width)}
+        aria-valuemin={GRAVITRE_FLOAT_MIN_SIZE.width}
+        aria-valuemax={GRAVITRE_FLOAT_MAX_SIZE.width}
         aria-valuetext={`${Math.round(size.width)} by ${Math.round(size.height)} pixels`}
         tabIndex={0}
         onPointerDown={onResizePointerDown}
         onKeyDown={onResizeKeyDown}
         data-gravitre-float-resize-handle=""
-        className="absolute bottom-0.5 right-0.5 flex h-4 w-4 cursor-nwse-resize items-center justify-center rounded-sm text-[color:var(--g-text-muted)]/60 hover:text-[color:var(--g-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--g-brand)]/40"
+        className="absolute bottom-0.5 right-0.5 flex h-4 w-4 cursor-nwse-resize items-center justify-center rounded-sm text-[color:var(--gc-faint)] hover:text-[color:var(--g-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--g-brand)]/40"
       >
         <GripVertical className="h-3 w-3 rotate-45" aria-hidden />
       </div>

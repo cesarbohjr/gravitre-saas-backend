@@ -5,12 +5,10 @@ import { humanizeToolName } from "@/lib/assignment-signals"
 import { SupportReference } from "@/components/gravitre/support-reference"
 import Link from "next/link"
 import {
-  ArrowRight,
   CheckCircle2,
   Loader2,
   ShieldAlert,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { lifecycleStatusLabel, parseLifecycleEnvelope } from "@/lib/lifecycle-envelope"
 import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 import { cn } from "@/lib/utils"
@@ -680,51 +678,22 @@ export function ChatExecutionPanel({
       (validationError ? "Change the details" : null) ||
       "Open connectors"
     return (
-      <div
-        className={cn(
-          "mt-3 rounded-xl border px-4 py-3 text-sm",
-          unverifiable
-            ? "border-warning/25 bg-warning/5"
-            : "border-destructive/25 bg-destructive/5",
-          className,
-        )}
-      >
-        <div className="flex items-start gap-2">
-          <ShieldAlert
-            className={cn(
-              "mt-0.5 h-4 w-4 shrink-0",
-              unverifiable ? "text-warning-text" : "text-danger-text",
-            )}
-          />
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-foreground">
-              {executionResult.task_label || executionResult.title || "This didn’t finish"}
-            </p>
-            {executionResult.body ? (
-              <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
-                {executionResult.body}
-              </p>
-            ) : null}
-            {bridge?.prompt ? (
-              <p className="mt-2 text-xs text-foreground/90">{bridge.prompt}</p>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button asChild size="sm" className="h-8">
-                {isExternalUrl(ctaHref) ? (
-                  <a href={ctaHref} target="_blank" rel="noopener noreferrer">
-                    {ctaLabel}
-                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                  </a>
-                ) : (
-                  <Link href={ctaHref}>
-                    {ctaLabel}
-                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                  </Link>
-                )}
-              </Button>
-            </div>
-          </div>
+      <div className={cn("gc-err not-prose", className)} data-tone={unverifiable ? "amber" : undefined}>
+        <ShieldAlert aria-hidden />
+        <div>
+          <b>{executionResult.task_label || executionResult.title || "This didn’t finish"}.</b>{" "}
+          {executionResult.body ? <span className="whitespace-pre-wrap">{executionResult.body}</span> : null}
+          {bridge?.prompt ? <p className="mt-1">{bridge.prompt}</p> : null}
         </div>
+        {isExternalUrl(ctaHref) ? (
+          <a href={ctaHref} target="_blank" rel="noopener noreferrer" className="gc-btn">
+            {ctaLabel}
+          </a>
+        ) : (
+          <Link href={ctaHref} className="gc-btn">
+            {ctaLabel}
+          </Link>
+        )}
       </div>
     )
   }
@@ -863,27 +832,20 @@ export function ChatExecutionPanel({
         {resultUrl || external ? (
           <div className="mt-3 flex flex-wrap gap-2">
             {resultUrl ? (
-              <Button asChild size="sm" className="h-8">
-                {isExternalUrl(resultUrl) ? (
-                  <a href={resultUrl} target="_blank" rel="noopener noreferrer">
-                    {resultLinkLabel(executionResult, resultUrl)}
-                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                  </a>
-                ) : (
-                  <Link href={resultUrl}>
-                    {resultLinkLabel(executionResult, resultUrl)}
-                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                  </Link>
-                )}
-              </Button>
+              isExternalUrl(resultUrl) ? (
+                <a href={resultUrl} target="_blank" rel="noopener noreferrer" className="gc-btn" data-kind="main">
+                  {resultLinkLabel(executionResult, resultUrl)}
+                </a>
+              ) : (
+                <Link href={resultUrl} className="gc-btn" data-kind="main">
+                  {resultLinkLabel(executionResult, resultUrl)}
+                </Link>
+              )
             ) : null}
             {external ? (
-              <Button asChild size="sm" variant="outline" className="h-8">
-                <a href={external} target="_blank" rel="noopener noreferrer">
-                  {externalLabel}
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </a>
-              </Button>
+              <a href={external} target="_blank" rel="noopener noreferrer" className="gc-btn">
+                {externalLabel}
+              </a>
             ) : null}
           </div>
         ) : null}
@@ -960,7 +922,7 @@ export function ChatExecutionPanel({
       })
       if (payload) {
         return (
-          <div className={cn("mt-3", className)}>
+          <div className={className}>
             <PreActionCard
               payload={payload}
               variant="chat"
@@ -972,20 +934,17 @@ export function ChatExecutionPanel({
               hideActions={queuedForApprover}
               footer={
                 queuedForApprover ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="flex items-center gap-2 text-sm text-foreground">
-                      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[color:var(--warning)]" />
-                      Waiting for an approver
-                    </p>
+                  <>
+                    <span className="text-sm">Waiting for an approver</span>
                     {pendingTask.params?.approval_id ? (
-                      <Button asChild size="sm" variant="outline" className="h-8">
-                        <Link href={`/approvals?id=${encodeURIComponent(String(pendingTask.params.approval_id))}`}>
-                          See the request
-                          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-                        </Link>
-                      </Button>
+                      <Link
+                        href={`/approvals?id=${encodeURIComponent(String(pendingTask.params.approval_id))}`}
+                        className="gc-btn ml-auto"
+                      >
+                        See the request
+                      </Link>
                     ) : null}
-                  </div>
+                  </>
                 ) : undefined
               }
             />
@@ -995,8 +954,22 @@ export function ChatExecutionPanel({
     }
 
     return (
-      <div className={cn("mt-3", className)}>
+      <div className={className}>
         <PlanApprovalChrome
+          status={isOrchestration || isConnector || queuedForApprover ? "Needs approval" : undefined}
+          footer={
+            queuedForApprover ? (
+              <span className="text-sm">Your request will be sent for approval.</span>
+            ) : onConfirm ? (
+              <>
+                <button type="button" className="gc-btn" data-kind="main" disabled={confirming} onClick={onConfirm}>
+                  {confirming ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                  {confirmButtonLabel(pendingTask, confirming)}
+                </button>
+                <span className="note">Nothing runs until you approve</span>
+              </>
+            ) : null
+          }
           title={
             queuedForApprover
               ? "Waiting for an approver"
@@ -1023,27 +996,6 @@ export function ChatExecutionPanel({
           <p className="mt-1 text-xs text-muted-foreground">{pendingDescription(pendingTask)}</p>
           {isOrchestration && pendingTask.status === "awaiting_plan_confirm" ? (
             <OrchestrationStepList steps={pendingTask.params?.steps ?? []} />
-          ) : null}
-          {queuedForApprover ? (
-            <p className="mt-3 text-sm text-foreground">
-              Your request will be sent for approval.
-            </p>
-          ) : onConfirm ? (
-            <Button
-              size="sm"
-              className="mt-3 h-8"
-              disabled={confirming}
-              onClick={onConfirm}
-            >
-              {confirming ? (
-                <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  {confirmButtonLabel(pendingTask, true)}
-                </>
-              ) : (
-                confirmButtonLabel(pendingTask, false)
-              )}
-            </Button>
           ) : null}
         </PlanApprovalChrome>
       </div>

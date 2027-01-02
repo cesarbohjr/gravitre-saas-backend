@@ -13,6 +13,8 @@ import { createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { act } from "react"
 import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { choose, openMenu, prepareMenus } from "../helpers/chat-menu"
 import {
   CHAT_WINDOW_CONTROL_LABELS,
   controlsForSurface,
@@ -24,6 +26,7 @@ import {
 
 const SURFACES: ChatSurface[] = ["float", "expanded", "fullscreen", "embedded"]
 
+prepareMenus()
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -53,27 +56,39 @@ function spiesFor(surface: ChatSurface) {
 }
 
 describe.each(SURFACES)("ChatWindowControls on the %s surface", (surface) => {
-  it("renders every control in the manifest as a native button with an accessible name", () => {
+  const button = (id: string) => container.querySelector(`[data-chat-window-control='${id}']`) as HTMLButtonElement | null
+
+  it("offers every control in the manifest by name, as a button or in the menu", async () => {
     renderSurface(surface, spiesFor(surface))
+    const inMenu = controlsForSurface(surface).filter((id) => !button(id))
     for (const id of controlsForSurface(surface)) {
-      const btn = container.querySelector(`[data-chat-window-control='${id}']`)
-      expect(btn, `${surface} is missing control ${id}`).toBeTruthy()
+      const btn = button(id)
+      if (!btn) continue
       // Native buttons, not clickable divs: keyboard operation and focus come free.
-      expect(btn?.tagName).toBe("BUTTON")
-      expect(btn?.getAttribute("aria-label")).toBe(CHAT_WINDOW_CONTROL_LABELS[id])
+      expect(btn.tagName).toBe("BUTTON")
+      expect(btn.getAttribute("aria-label")).toBe(CHAT_WINDOW_CONTROL_LABELS[id])
+    }
+    if (!inMenu.length) return
+    await openMenu()
+    for (const id of inMenu) {
+      const item = document.querySelector(`[role="menuitem"][data-chat-window-control='${id}']`)
+      expect(item, `${surface} is missing control ${id}`).toBeTruthy()
+      expect(item!.textContent).toBe(CHAT_WINDOW_CONTROL_LABELS[id])
     }
   })
 
-  it("renders at least one working exit control", () => {
+  it("always shows a way out as a button, and every way out works", async () => {
     const handlers = spiesFor(surface)
     renderSurface(surface, handlers)
-
     const exitIds = controlsForSurface(surface).filter(isExitControl)
-    expect(exitIds.length).toBeGreaterThan(0)
-
+    expect(exitIds.some((id) => button(id))).toBe(true)
     for (const id of exitIds) {
-      const btn = container.querySelector(`[data-chat-window-control='${id}']`) as HTMLButtonElement
-      act(() => btn.click())
+      const btn = button(id)
+      if (btn) act(() => btn.click())
+      else {
+        await openMenu()
+        await choose(CHAT_WINDOW_CONTROL_LABELS[id])
+      }
       expect(handlers[id], `${surface} exit ${id} did not fire`).toHaveBeenCalledTimes(1)
     }
   })
@@ -107,25 +122,24 @@ describe("surface-specific expectations", () => {
     renderSurface("embedded", handlers)
     const btn = container.querySelector("[data-chat-window-control='openAsFloat']") as HTMLButtonElement
     expect(btn).toBeTruthy()
-    expect(btn.className).toMatch(/h-9|h-11|h-\[44px\]/)
+    expect(btn.className).toContain("gc-ico") // 32px, 44px on touch: app/ai-chat.css
     act(() => btn.click())
     expect(handlers.openAsFloat).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps surface-specific leading controls alongside the shared ones", () => {
-    // The expanded shell's panel toggles live in the same group; consolidating
-    // the window controls must not drop them.
+  it("keeps what a window adds to the menu alongside the shared controls", async () => {
     root = createRoot(container)
     act(() => {
       root!.render(
         createElement(ChatWindowControls, {
           surface: "expanded",
           handlers: spiesFor("expanded"),
-          leading: createElement("button", { type: "button", "aria-label": "Hide context panel" }),
+          menu: createElement(DropdownMenuItem, null, "Hide context panel"),
         }),
       )
     })
-    expect(container.querySelector("button[aria-label='Hide context panel']")).toBeTruthy()
+    await openMenu()
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toContain("Hide context panel")
     expect(container.querySelector("[data-chat-window-control='minimizeToHelper']")).toBeTruthy()
   })
 })

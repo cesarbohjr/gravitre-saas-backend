@@ -19,7 +19,7 @@ test.describe("2.0 authenticated /ai harness", () => {
     }, isolatedOrg)
     await page.goto("/ai")
     await expect(page).not.toHaveURL(/\/login/)
-    await expect(page.locator("[data-gravitre-ai-landing]")).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator("[data-gravitre-ai-start]")).toBeVisible({ timeout: 60_000 })
   })
 
   test("typed hello stays on /ai and does not bounce to login", async ({ page }) => {

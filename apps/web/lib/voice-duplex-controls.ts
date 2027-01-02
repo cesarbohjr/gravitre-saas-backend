@@ -34,6 +34,8 @@ export type ChatSurfaceVoiceProps = Pick<
   | "onMicStatusChange"
   | "agentLabel"
   | "voiceOrbVariant"
+  | "unavailableReason"
+  | "ttsSpeaking"
 >
 
 /** The subset of `useVoiceDuplexSession()` the composer needs. */

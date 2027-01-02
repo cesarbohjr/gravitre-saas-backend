@@ -2,10 +2,7 @@
 
 import { useEffect, useRef } from "react"
 import { AssistantMarkdown } from "@/components/gravitre/assistant/assistant-markdown"
-import { GravitreChatAvatar } from "@/components/gravitre/assistant/gravitre-chat-avatar"
-import { CHAT_ASSISTANT_BUBBLE_CLASS, CHAT_BUBBLE_BASE_CLASS, CHAT_PROSE_CLASS, CHAT_ROLE_LABEL_CLASS, CHAT_USER_BUBBLE_CLASS } from "@/lib/chat-typography"
 import { polishAssistantText } from "@/lib/plain-english"
-import { cn } from "@/lib/utils"
 import { useVoiceLive } from "@/lib/voice-live-sound"
 import { liveVoiceTurn } from "@/lib/voice-live-turn"
 
@@ -20,25 +17,18 @@ export function LiveVoiceTurnRow({ conversationId, assistantLabel }: { conversat
   if (!shown) return null
   return (
     // Not announced: it's already being spoken, and the finished turn is in the conversation.
-    <div ref={end} className="flex flex-col gap-6" data-live-voice-turn>
-      <div className="flex flex-row-reverse gap-2">
-        <div className="flex min-w-0 max-w-[min(720px,90%)] flex-col items-end">
-          <p className={CHAT_ROLE_LABEL_CLASS}>You</p>
-          <div className={cn(CHAT_BUBBLE_BASE_CLASS, CHAT_USER_BUBBLE_CLASS)}>
-            <p className="whitespace-pre-wrap">{shown.said}</p>
-          </div>
+    <div ref={end} className="flex flex-col gap-[26px]" data-live-voice-turn>
+      <div className="gc-turn" data-role="user">
+        <span className="sr-only">You said</span>
+        <div className="gc-u">
+          <p className="whitespace-pre-wrap">{shown.said}</p>
         </div>
       </div>
       {shown.answer.trim() ? (
-        <div className="flex gap-2">
-          <GravitreChatAvatar state="speaking" title="Answering" />
-          <div className="flex min-w-0 max-w-[min(720px,90%)] flex-col items-start">
-            <p className={CHAT_ROLE_LABEL_CLASS}>{assistantLabel}</p>
-            <div className={cn(CHAT_BUBBLE_BASE_CLASS, CHAT_ASSISTANT_BUBBLE_CLASS)}>
-              <div className={CHAT_PROSE_CLASS}>
-                <AssistantMarkdown>{polishAssistantText(shown.answer)}</AssistantMarkdown>
-              </div>
-            </div>
+        <div className="gc-turn" data-role="assistant">
+          <span className="sr-only">{assistantLabel} answered</span>
+          <div className="gc-a">
+            <AssistantMarkdown>{polishAssistantText(shown.answer, { markdown: true })}</AssistantMarkdown>
           </div>
         </div>
       ) : null}

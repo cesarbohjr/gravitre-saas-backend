@@ -226,8 +226,8 @@ export function formatAssignmentOutput(value: unknown): string {
   return polished
 }
 
-/** Polish assistant/operator copy for chat and insight panels. */
-export function polishAssistantText(text: string): string {
+/** Polish assistant/operator copy for chat and insight panels. `markdown` keeps bold, for a place that shows it. */
+export function polishAssistantText(text: string, { markdown = false }: { markdown?: boolean } = {}): string {
   const stripped = text
     .replace(/^\s*write_approval_required\s*$/gim, "")
     .replace(/Tool failed\s*\([a-z0-9_]+\)/gi, "")
@@ -238,7 +238,7 @@ export function polishAssistantText(text: string): string {
 
   return normalized
     .replace(/\*\(Source:\s*[^)]+\)\*/gi, "")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, markdown ? "$&" : "$1")
     .replace(/\bat\s+\/([a-z][a-z0-9-]*)\b/gi, (_, path: string) =>
       ` on the ${path.replace(/-/g, " ")} page`,
     )

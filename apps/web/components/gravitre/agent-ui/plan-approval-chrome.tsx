@@ -1,49 +1,37 @@
 "use client"
 
-/**
- * Agent Elements–inspired plan approval chrome (ADAPT).
- * Visual wrapper only — approve/reject handlers stay on existing Gravitre flows.
- */
+/** The decision card for plans and for things Gravitre creates. Approving stays with the caller. */
 
 import { cn } from "@/lib/utils"
-import { STATUS, TYPE } from "@/lib/design-system"
 import { NucleoApproval } from "@/components/icons/nucleo/semantic"
 
 export function PlanApprovalChrome({
   title,
-  summary,
+  status,
   children,
+  footer,
   className,
 }: {
   title: string
-  summary?: string | null
+  /** A short state such as "Needs approval". */
+  status?: string
   children?: React.ReactNode
+  footer?: React.ReactNode
   className?: string
 }) {
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-[var(--np-radius-lg)] border border-divide bg-[color:var(--g-surface-1)] shadow-[var(--np-shadow)]",
-        "border-[color:var(--status-pending)]/30",
-        className,
-      )}
-    >
-      <div
-        className={cn(
-          "flex h-8 items-center justify-between gap-2 border-b border-divide px-3",
-          STATUS.pending,
-          "rounded-none border-x-0 border-t-0",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <NucleoApproval className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className={cn(TYPE.meta, "truncate font-medium")}>{title}</span>
+    <div className={cn("gc-ok not-prose", className)}>
+      <div className="gc-ok-h">
+        <span className="ic">
+          <NucleoApproval className="h-4 w-4" aria-hidden />
+        </span>
+        <div>
+          <p>{title}</p>
         </div>
+        {status ? <span className="gc-pill">{status}</span> : null}
       </div>
-      <div className="space-y-2 bg-[color:var(--g-canvas)] px-3 py-2.5">
-        {summary ? <p className="text-sm text-foreground">{summary}</p> : null}
-        {children}
-      </div>
+      <div className="gc-ok-b">{children}</div>
+      {footer ? <div className="gc-ok-f">{footer}</div> : null}
     </div>
   )
 }

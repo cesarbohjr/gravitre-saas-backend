@@ -99,6 +99,10 @@ export type GravitreAIConversationTranscriptProps = {
   isBusy?: boolean
   canContinueAfterStop?: boolean
   onContinueAfterStop?: () => void
+  followUps?: string[] | null
+  onFollowUp?: (text: string) => void
+  onGoodAnswer?: () => void
+  goodAnswer?: "idle" | "sent"
 }
 
 /**
@@ -136,6 +140,10 @@ export function GravitreAIConversationTranscript({
   isBusy = false,
   canContinueAfterStop = false,
   onContinueAfterStop,
+  followUps,
+  onFollowUp,
+  onGoodAnswer,
+  goodAnswer,
 }: GravitreAIConversationTranscriptProps) {
   const { setConversation, setApproval } = useGravitreAIWorkspace()
 
@@ -189,6 +197,10 @@ export function GravitreAIConversationTranscript({
       agentStatusLabel={agentStatusLabel}
       canContinueAfterStop={canContinueAfterStop}
       onContinueAfterStop={onContinueAfterStop}
+      followUps={followUps}
+      onFollowUp={onFollowUp}
+      onGoodAnswer={onGoodAnswer}
+      goodAnswer={goodAnswer}
     />
   )
 }

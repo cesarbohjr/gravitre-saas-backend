@@ -46,12 +46,7 @@ export const CHAT_BODY_TEXT_CLASS = "text-[14px] leading-relaxed"
  * and `.prose` appears zero times in the shipped production CSS. Assistant
  * Markdown was therefore rendered with Tailwind Preflight's resets and nothing
  * else — no list markers, no heading sizes, no block spacing.
- *
- * `max-w-[68ch]` is the reading measure: comfortable line length without going
- * edge-to-edge in a wide window. It is a max, so narrow surfaces (float window,
- * mobile sheet) are unaffected.
  */
-export const CHAT_PROSE_CLASS = "max-w-[68ch]"
 
 export const CHAT_COMPOSER_CLASS = "text-[14px] leading-relaxed"
 

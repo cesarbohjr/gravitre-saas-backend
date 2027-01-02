@@ -3,12 +3,12 @@
  * GravitreAIWorkspaceShell — Phase 3 Expanded/Fullscreen window shell.
  *
  * Covers B9's explicit accessibility asks:
- *  - Expanded: role="region", no aria-modal, Escape does nothing.
+ *  - Expanded: a window over the page. role="dialog" aria-modal="true", focus inside it, and Escape or a
+ *    click outside returns to the launcher.
  *  - Fullscreen: role="dialog" aria-modal="true", real focus trap engaged
  *    on mount (first focusable gets focus), Escape calls onExitFullscreen.
  *  - Float's non-modal contract is verified separately in
- *    ai-floating-workspace.test.ts — this file only asserts THIS shell's
- *    own modal/non-modal split.
+ *    ai-floating-workspace.test.ts.
  */
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -16,11 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+import { choose, menuItem, openMenu, prepareMenus } from "../helpers/chat-menu"
 import {
   GravitreAIWorkspaceShell,
   type GravitreAIWorkspaceShellProps,
 } from "@/components/gravitre/ai-workspace-shell"
 
+prepareMenus()
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -60,28 +62,33 @@ function baseProps(overrides: Partial<GravitreAIWorkspaceShellProps> = {}): Grav
 }
 
 describe("GravitreAIWorkspaceShell — Expanded mode", () => {
-  it("portals to document.body with role='region', no aria-modal", () => {
+  it("portals to document.body as a modal dialog with focus inside", () => {
     root = createRoot(container)
     act(() => {
       root!.render(createElement(GravitreAIWorkspaceShell, baseProps({ mode: "expanded" })))
     })
     const shell = document.body.querySelector("[data-gravitre-ai-shell]")
     expect(shell).not.toBeNull()
-    expect(shell?.getAttribute("role")).toBe("region")
-    expect(shell?.getAttribute("aria-modal")).toBeNull()
+    expect(shell?.getAttribute("role")).toBe("dialog")
+    expect(shell?.getAttribute("aria-modal")).toBe("true")
+    expect(shell?.contains(document.activeElement)).toBe(true)
     expect(shell?.getAttribute("data-gravitre-ai-shell-mode")).toBe("expanded")
   })
 
-  it("Escape does nothing in Expanded mode (no modal semantics to escape from)", () => {
+  it("Escape and a click outside return to the launcher", () => {
     const onExitFullscreen = vi.fn()
+    const onClose = vi.fn()
     root = createRoot(container)
     act(() => {
-      root!.render(createElement(GravitreAIWorkspaceShell, baseProps({ mode: "expanded", onExitFullscreen })))
+      root!.render(createElement(GravitreAIWorkspaceShell, baseProps({ mode: "expanded", onExitFullscreen, onClose })))
     })
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     })
     expect(onExitFullscreen).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    act(() => (document.querySelector("[data-gravitre-ai-scrim]") as HTMLElement).click())
+    expect(onClose).toHaveBeenCalledTimes(2)
   })
 
   it("renders an Expand ('Fullscreen') control that calls onEnterFullscreen, not onExitFullscreen", () => {
@@ -171,7 +178,7 @@ describe("GravitreAIWorkspaceShell — Fullscreen mode", () => {
 })
 
 describe("GravitreAIWorkspaceShell — shared window controls", () => {
-  it("wires collapse-left/collapse-right/minimize-to-float/close to their callbacks", () => {
+  it("wires collapse-left/collapse-right/minimize-to-float/close to their callbacks", async () => {
     const onToggleLeft = vi.fn()
     const onToggleRight = vi.fn()
     const onMinimizeToFloat = vi.fn()
@@ -185,22 +192,19 @@ describe("GravitreAIWorkspaceShell — shared window controls", () => {
         ),
       )
     })
-    const shell = document.body.querySelector("[data-gravitre-ai-shell]") as HTMLElement
-    const click = (label: string) => {
-      const btn = shell.querySelector(`button[aria-label='${label}']`) as HTMLButtonElement
-      expect(btn).toBeTruthy()
-      act(() => btn.click())
+    for (const [label, called] of [
+      ["Hide conversation history", onToggleLeft],
+      ["Hide inspector", onToggleRight],
+      ["Collapse to floating window", onMinimizeToFloat],
+    ] as const) {
+      await openMenu()
+      await choose(label)
+      expect(called, label).toHaveBeenCalledTimes(1)
     }
-    click("Hide conversation history")
-    expect(onToggleLeft).toHaveBeenCalledTimes(1)
-    click("Hide inspector")
-    expect(onToggleRight).toHaveBeenCalledTimes(1)
-    click("Collapse to floating window")
-    expect(onMinimizeToFloat).toHaveBeenCalledTimes(1)
     // Was "Close to helper" here while the float window called the identical
     // action "Minimize to helper". One action needs one name, and nothing is
     // closed -- the window returns to the launcher with the conversation intact.
-    click("Minimize to helper")
+    act(() => (document.querySelector("button[aria-label='Minimize to helper']") as HTMLElement).click())
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -213,15 +217,16 @@ describe("GravitreAIWorkspaceShell — shared window controls", () => {
     expect(shell.querySelector("#right-btn")).toBeNull()
   })
 
-  it("hides the inspect control when inspectorAvailable is false", () => {
+  it("hides the inspect control when inspectorAvailable is false", async () => {
     root = createRoot(container)
     act(() => {
       root!.render(
         createElement(GravitreAIWorkspaceShell, baseProps({ inspectorAvailable: false, rightCollapsed: false })),
       )
     })
-    const shell = document.body.querySelector("[data-gravitre-ai-shell]") as HTMLElement
-    expect(shell.querySelector('[aria-label="Show inspector"]')).toBeNull()
-    expect(shell.querySelector('[aria-label="Hide inspector"]')).toBeNull()
+    await openMenu()
+    expect(menuItem("Hide conversation history")).toBeTruthy()
+    expect(menuItem("Show inspector")).toBeNull()
+    expect(menuItem("Hide inspector")).toBeNull()
   })
 })

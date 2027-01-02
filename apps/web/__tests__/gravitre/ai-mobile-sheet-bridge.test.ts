@@ -24,6 +24,7 @@ const stubCalls: { transcript: Array<Record<string, unknown>>; composer: Array<R
   composer: [],
 }
 
+vi.mock("@/hooks/use-account-profile", () => ({ useAccountProfile: () => ({ displayName: "Dana", email: "d@example.com" }) }))
 vi.mock("@/components/gravitre/ai-conversation-core", () => ({
   GravitreAIConversationTranscript: (props: Record<string, unknown>) => {
     stubCalls.transcript.push(props)
@@ -35,14 +36,20 @@ vi.mock("@/components/gravitre/ai-conversation-core", () => ({
   },
 }))
 vi.mock("@/components/gravitre/ai-mobile-sheet", () => ({
-  GravitreAIMobileSheet: ({ children }: { children: unknown }) => children,
+  GravitreAIMobileSheet: ({ children, menu }: { children: unknown; menu: unknown }) => [
+    createElement(ChatWindowControls, { key: "controls", surface: "float", handlers: {}, menu: menu as never }),
+    createElement("div", { key: "body" }, children as never),
+  ],
 }))
 vi.mock("@/components/gravitre/ai-work-canvas", () => ({ GravitreAIWorkCanvas: () => null }))
 vi.mock("@/components/gravitre/assistant/task-side-panel", () => ({ TaskSidePanel: () => null }))
 vi.mock("@/components/gravitre/ai-context-indicator", () => ({ GravitreAIContextIndicator: () => null }))
 
+import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { choose, menuItem, openMenu, prepareMenus } from "../helpers/chat-menu"
 import { GravitreAIMobileSheetBridge } from "@/app/(app)/ai/_components/ai-mobile-sheet-bridge"
 
+prepareMenus()
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -210,8 +217,13 @@ describe("GravitreAIMobileSheetBridge — approvals are never covered (Slice 1)"
     expect(container.querySelector('[data-gravitre-ai-runtime-state="needs_approval"]')).not.toBeNull()
   })
 
-  it("still reveals the work overlay for a pending task that is not awaiting approval", () => {
+  it("opens the steps or the work of a pending task from the menu, and goes back", async () => {
     renderWith("execute")
+    expect(overlayOpen()).toBe(false)
+    await openMenu()
+    await choose(menuItem("Show the steps") ? "Show the steps" : "Show the work")
     expect(overlayOpen()).toBe(true)
+    act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Back to conversation")!.click())
+    expect(overlayOpen()).toBe(false)
   })
 })

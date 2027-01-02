@@ -30,6 +30,7 @@ export const ic = {
   panel: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M15 3v18",
   clip: "M8 2h8v4H8z M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
   camera: "M3 8a2 2 0 0 1 2-2h2l2-3h6l2 3h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z",
+  doc: "M14 2H6v20h12V6z M14 2v4h4 M9 13h6 M9 17h6",
   paperclip: "M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9",
   globe: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M2 12h20 M12 2a15 15 0 0 1 0 20 M12 2a15 15 0 0 0 0 20",
   monitor: "M3 4h18v12H3z M8 20h8 M12 16v4",
@@ -153,9 +154,9 @@ export function StepDot({ state }: { state: StepState }) {
  * the web app and the extension show), else its two-letter badge.
  * `system` is the raw connector type, vendor key or tool prefix.
  */
-export function Logo({ system, fallback, style, onDark }: { system?: string | null; fallback?: string; style?: CSSProperties; /** The card behind it is dark in both themes. */ onDark?: boolean }) {
+export function Logo({ system, fallback, style, onDark, onWhite }: { system?: string | null; fallback?: string; style?: CSSProperties; /** The card behind it is dark in both themes. */ onDark?: boolean; /** The badge behind it is white in both themes. */ onWhite?: boolean }) {
   const { session, dark: themeDark } = useStore()
-  const dark = themeDark || Boolean(onDark)
+  const dark = !onWhite && (themeDark || Boolean(onDark))
   const [failed, setFailed] = useState(false)
   const badge = systemBadge(system) || fallback || ""
   if (!badge) return null
@@ -174,6 +175,16 @@ export function Logo({ system, fallback, style, onDark }: { system?: string | nu
       <img src={`${base}${dark ? mark.srcDark : mark.src}`} alt="" draggable={false} onError={() => setFailed(true)} />
     </span>
   )
+}
+
+/** Gravitre's tile in Chat: the two bars on the design's dark tile. */
+export function ChatMark({ size }: { size?: number }) {
+  return <span className="gc-mark" aria-hidden="true" style={size ? { width: size, height: size } : undefined}><Mark color="currentColor" /></span>
+}
+
+/** What a source is: the app's own mark, or a page when it isn't from an app. */
+export function SourceLogo({ kind, onWhite }: { kind: string; onWhite?: boolean }) {
+  return providerMark(kind) ? <Logo system={kind} onWhite={onWhite} /> : <span className="logo" aria-hidden="true"><Icon name="doc" size={11} /></span>
 }
 
 export function Toggle({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (next: boolean) => void; disabled?: boolean }) {

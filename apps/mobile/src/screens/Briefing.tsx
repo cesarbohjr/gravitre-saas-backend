@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
-import { providerMark } from "@companion/brands"
 import { briefingArt } from "@companion/../art"
 import { briefingQuestion, connectPath, goalPath, type BriefingView } from "@web/components/briefing/briefing-model"
 import { BusinessBriefingView } from "@web/components/briefing/briefing-view"
@@ -9,7 +8,8 @@ import "@web/components/briefing/briefing.css"
 import { onResume } from "../lib/lifecycle"
 import { currentPlatform } from "../lib/platform"
 import { darkNow, onDark } from "../lib/theme"
-import { Icon, Mark } from "../ui/icons"
+import { AppLogo } from "../ui/app-logo"
+import { Icon } from "../ui/icons"
 
 type Props = {
   api: Pick<Api, "briefing" | "readBusiness">
@@ -20,15 +20,6 @@ type Props = {
   onTalk: (question: string) => void
   /** Opens a page of the website, or a record in its own app, in the phone's browser. */
   openPage: (path: string) => void
-}
-
-function AppLogo({ app, size, dark, base }: { app: string; size: number; dark: boolean; base: string }) {
-  const [failed, setFailed] = useState(false)
-  const mark = providerMark(app)
-  if (app === "gravitre") return <Mark size={size} />
-  if (!mark || failed) return <span aria-hidden="true" className="brief-letter" style={{ width: size, height: size }}>{app.slice(0, 1).toUpperCase()}</span>
-  const plate = !dark && mark.lightPlate ? " plate-ink" : dark && mark.darkPlate ? " plate-bone" : ""
-  return <img className={`brief-logo${plate}`} src={`${base}${dark ? mark.srcDark : mark.src}`} alt="" width={size} height={size} onError={() => setFailed(true)} />
 }
 
 /** The business briefing, under Today. Everything that changes something opens the website, signed in as the same person. */

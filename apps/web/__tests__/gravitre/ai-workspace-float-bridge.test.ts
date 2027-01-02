@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+vi.mock("@/hooks/use-account-profile", () => ({ useAccountProfile: () => ({ displayName: "Dana", email: "d@example.com" }) }))
 vi.mock("next/navigation", () => ({
   usePathname: () => "/ai",
   useParams: () => ({}),

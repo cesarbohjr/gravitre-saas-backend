@@ -1,25 +1,26 @@
 "use client"
 
 /**
- * The one implementation of the AI chat window controls.
+ * The one implementation of the AI chat window controls, and the header that holds them.
  *
- * These buttons existed three times over -- ai-floating-workspace.tsx,
- * ai-workspace-shell.tsx and ai-mobile-sheet.tsx each built their own near-identical
- * group -- and they drifted: the float window never offered fullscreen, the mobile
- * sheet reused one button for two different actions, and the `/ai` page ended up
- * with no window controls at all. Which buttons appear is now decided by
- * CHAT_WINDOW_CONTROLS in lib/chat-window-state.ts, so a surface cannot quietly
- * lose its way out.
- *
- * Styling deliberately matches what those three already rendered (ghost icon
- * Button, h-7 w-7, 3.5 icons) so this is a consolidation and not a redesign.
+ * Which controls a surface has is decided by CHAT_WINDOW_CONTROLS in lib/chat-window-state.ts, so a
+ * surface cannot quietly lose its way out. The approved design shows a few of them as icons; the rest,
+ * with everything else a surface offers, are in the More menu beside them.
  */
 
 import type { ReactNode } from "react"
-import { Button } from "@/components/ui/button"
+import { Ellipsis, SquarePen } from "lucide-react"
+import { GravitreMark } from "@/components/brand/gravitre-mark"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { TOUCH_ICON_BUTTON } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
+import { GRAVITRE_HELPER_PRESENCE_COPY, type GravitreHelperPresence } from "@/lib/gravitre-ai-presence"
 import {
   NucleoClose,
   NucleoCollapse,
@@ -30,6 +31,7 @@ import {
 } from "@/components/icons/nucleo/semantic"
 import {
   CHAT_WINDOW_CONTROL_LABELS,
+  CHAT_WINDOW_HEADER_CONTROLS,
   controlsForSurface,
   type ChatSurface,
   type ChatWindowControlId,
@@ -48,55 +50,122 @@ const ICONS: Record<ChatWindowControlId, (props: { className?: string }) => Reac
   undock: (p) => <NucleoPanelToggle {...p} />,
 }
 
+function HeaderIcon({
+  label,
+  onClick,
+  children,
+  ...rest
+}: {
+  label: string
+  onClick: () => void
+  children: ReactNode
+  "data-chat-window-control"?: string
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className="gc-ico" aria-label={label} onClick={onClick} {...rest}>
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 export function ChatWindowControls({
   surface,
   handlers,
-  leading,
+  onNewChat,
+  menu,
   className,
 }: {
   surface: ChatSurface
   handlers: ChatWindowControlHandlers
-  /** Surface-specific extras that sit in the same group (e.g. the shell's panel toggles). */
-  leading?: ReactNode
+  onNewChat?: () => void
+  /** Everything else this surface offers, as menu items. */
+  menu?: ReactNode
   className?: string
 }) {
   // A manifest entry with no handler would render a button that does nothing,
   // which is worse than the missing control it was meant to fix.
   const ids = controlsForSurface(surface).filter((id) => handlers[id])
-  const layoutIds = ids.filter((id) => id !== "minimizeToHelper")
-  const hasClose = ids.includes("minimizeToHelper")
+  const shown = ids.filter((id) => CHAT_WINDOW_HEADER_CONTROLS[surface].includes(id))
+  const more = ids.filter((id) => !shown.includes(id))
+  // The small window has room for two icons, so New chat is the first thing in its menu.
+  const newInMenu = surface === "float" || surface === "floating"
 
-  // Three groups, left to right: panels (leading), window layout, close. The
-  // dividers let the eye find "close" without scanning a row of look-alike icons.
-  const divider = <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-[color:var(--g-border-default)]" />
+  const control = (id: ChatWindowControlId) => (
+    <HeaderIcon key={id} label={CHAT_WINDOW_CONTROL_LABELS[id]} onClick={handlers[id]!} data-chat-window-control={id}>
+      {ICONS[id]({})}
+    </HeaderIcon>
+  )
 
   return (
-    <div className={className ?? "flex flex-wrap items-center justify-end gap-0.5"}>
+    <div className={cn("gc-acts", className)}>
+      {onNewChat && !newInMenu ? (
+        <HeaderIcon label="New chat" onClick={onNewChat}>
+          <SquarePen aria-hidden />
+        </HeaderIcon>
+      ) : null}
+      {shown.filter((id) => id !== "minimizeToHelper").map(control)}
+      {more.length || menu || (onNewChat && newInMenu) ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger type="button" className="gc-ico" aria-label="More chat options" title="More">
+            <Ellipsis aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64">
+            {onNewChat && newInMenu ? <DropdownMenuItem onSelect={onNewChat}>New chat</DropdownMenuItem> : null}
+            {menu}
+            {more.length && menu ? <DropdownMenuSeparator /> : null}
+            {more.map((id) => (
+              <DropdownMenuItem key={id} onSelect={() => handlers[id]!()} data-chat-window-control={id}>
+                {CHAT_WINDOW_CONTROL_LABELS[id]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+      {shown.filter((id) => id === "minimizeToHelper").map(control)}
+    </div>
+  )
+}
+
+/** Mark, name, what this chat is called, and the controls. The same on every Chat window. */
+export function ChatWindowHeader({
+  title,
+  presence,
+  accessory,
+  leading,
+  controls,
+  className,
+  ...rest
+}: {
+  title?: string | null
+  presence?: GravitreHelperPresence
+  /** What this chat is about: the agent and the thing picked on the page. */
+  accessory?: ReactNode
+  leading?: ReactNode
+  controls: ReactNode
+  className?: string
+  onPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void
+  "data-window-drag-handle"?: string
+}) {
+  return (
+    <div className={cn("gc-head", className)} {...rest}>
       {leading}
-      {leading && layoutIds.length > 0 ? divider : null}
-      {[...layoutIds, ...(hasClose ? (["minimizeToHelper"] as const) : [])].map((id) => {
-        const onClick = handlers[id]!
-        const label = CHAT_WINDOW_CONTROL_LABELS[id]
-        const Icon = ICONS[id]
-        return (
-          <Tooltip key={id}>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn(TOUCH_ICON_BUTTON, "h-[44px] w-[44px]")}
-                aria-label={label}
-                data-chat-window-control={id}
-                onClick={onClick}
-              >
-                {Icon({ className: "h-3.5 w-3.5" })}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{label}</TooltipContent>
-          </Tooltip>
-        )
-      })}
+      <span className="gc-mark">
+        <GravitreMark title="" aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <p className="gc-name">
+          <span className="brand">Gravitre</span>
+          <span className="gc-title">{title?.trim() && title !== "Chat" ? title : "New chat"}</span>
+          {presence ? <span className="sr-only">{GRAVITRE_HELPER_PRESENCE_COPY[presence].label}</span> : null}
+        </p>
+        {accessory}
+      </div>
+      {controls}
     </div>
   )
 }

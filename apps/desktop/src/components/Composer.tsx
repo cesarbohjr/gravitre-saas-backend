@@ -1,16 +1,19 @@
-import { useRef, type ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { useStore } from "../store"
 import { identityOf } from "../lib/identity"
-import { AgentAvatar, Icon } from "../ui"
+import { AgentAvatar, Icon, ChatMark } from "../ui"
+import { ChatIcon } from "../lib/chat-parts"
+import type { Attachment } from "../lib/clipboard"
 
-/** The agent chip: who answers. Gravitre (no agent) routes to the right one. */
-export function AgentChip() {
+/** The agent chip: who answers. Gravitre (no agent) routes to the right one. `chat` is how it looks in a message box. */
+export function AgentChip({ chat = false }: { chat?: boolean }) {
   const { agents, agentId, setAgentId } = useStore()
   const id = identityOf(agents, null, agentId || null)
   return (
-    <span className="chip" style={{ position: "relative", paddingRight: 8 }}>
-      <AgentAvatar id={id} size={18} />
-      <span>{id.name}</span>
+    <span className={chat ? "gc-tb gc-who" : "chip"} style={chat ? undefined : { position: "relative", paddingRight: 8 }}>
+      {chat && !agentId ? <ChatMark size={18} /> : <AgentAvatar id={id} size={18} />}
+      <span className="nm">{id.name}</span>
+      {chat ? <ChatIcon name="down" /> : null}
       <label className="sr" htmlFor="agent-pick">
         Agent
       </label>
@@ -32,42 +35,6 @@ export function AgentChip() {
   )
 }
 
-export function ModeSwitch({ onVoice }: { onVoice: () => void }) {
-  return (
-    <div className="mode" role="radiogroup" aria-label="Conversation mode">
-      <button className="on" role="radio" aria-checked="true">
-        <Icon name="ask" size={14} />
-        Text
-      </button>
-      <button role="radio" aria-checked="false" onClick={onVoice}>
-        <Icon name="voice" size={14} />
-        Voice
-      </button>
-    </div>
-  )
-}
-
-export type Attachment = { id: string; label: string; text: string; icon: "clip" | "globe" }
-
-/** Reads the clipboard as an attachment ("Clipboard · 6 lines"); null when it is empty or unreadable. */
-export async function clipboardAttachment(): Promise<Attachment | null | "denied"> {
-  try {
-    const text = (await navigator.clipboard.readText()).trim()
-    if (!text) return null
-    const lines = text.split(/\r?\n/).filter((l) => l.trim()).length
-    return { id: `clip-${Date.now()}`, label: `Clipboard · ${lines} ${lines === 1 ? "line" : "lines"}`, text: text.slice(0, 8000), icon: "clip" }
-  } catch {
-    return "denied"
-  }
-}
-
-/** The message sent to the assistant: what was typed, then each attachment as quoted context. */
-export function withAttachments(text: string, attachments: Attachment[]): string {
-  if (!attachments.length) return text
-  const blocks = attachments.map((a) => `${a.label}:\n"""\n${a.text}\n"""`)
-  return `${text}\n\n${blocks.join("\n\n")}`
-}
-
 export function Composer({
   value,
   onChange,
@@ -82,7 +49,6 @@ export function Composer({
   leading,
   autoFocus,
   id = "composer",
-  minRows = 1,
 }: {
   value: string
   onChange: (v: string) => void
@@ -97,19 +63,25 @@ export function Composer({
   leading?: ReactNode
   autoFocus?: boolean
   id?: string
-  minRows?: number
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  // Grows with what is typed, up to the height the styles allow.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${el.scrollHeight}px`
+  }, [value])
   return (
-    <div className="composer" onClick={() => ref.current?.focus()}>
+    <div className="gc-cmp" onClick={() => ref.current?.focus()}>
       {attachments.length ? (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div className="gc-files">
           {attachments.map((a) => (
-            <span key={a.id} className="attach">
-              <Icon name={a.icon} size={13} style={{ color: "var(--t3)" }} />
+            <span key={a.id} className="gc-file">
+              <Icon name={a.icon} size={13} />
               {a.label}
               {onRemove ? (
-                <button className="ib" aria-label={`Remove ${a.label}`} style={{ width: 18, height: 18, borderRadius: 5 }} onClick={() => onRemove(a.id)}>
+                <button type="button" aria-label={`Remove ${a.label}`} onClick={() => onRemove(a.id)}>
                   <Icon name="x" size={12} />
                 </button>
               ) : null}
@@ -123,8 +95,7 @@ export function Composer({
       <textarea
         id={id}
         ref={ref}
-        className="ta"
-        rows={minRows}
+        rows={1}
         autoFocus={autoFocus}
         placeholder={placeholder}
         value={value}
@@ -139,25 +110,25 @@ export function Composer({
             onStop()
           }
         }}
-        style={{ minHeight: minRows * 22 }}
       />
-      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        {leading}
+      <div className="gc-cmp-r" onClick={(e) => e.stopPropagation()}>
         {onAttach ? (
-          <button className="ib" aria-label="Attach clipboard" title="Attach clipboard" style={{ width: 28, height: 28 }} onClick={onAttach}>
-            <Icon name="clip" />
+          <button type="button" className="gc-tb" aria-label="Attach clipboard" title="Attach clipboard" onClick={onAttach}>
+            <ChatIcon name="plus" />
           </button>
         ) : null}
+        {leading}
         <span style={{ flex: 1 }} />
-        <ModeSwitch onVoice={onVoice} />
+        <button type="button" className="gc-tb gc-wave" aria-label="Talk" title="Talk" onClick={onVoice}>
+          <ChatIcon name="wave" />
+        </button>
         {busy && onStop ? (
-          <button className="btn btn-sm" onClick={onStop}>
-            <Icon name="stop" size={12} style={{ fill: "currentColor" }} />
-            Stop
+          <button type="button" className="gc-go" data-kind="stop" aria-label="Stop" title="Stop (Esc)" onClick={onStop}>
+            <Icon name="stop" size={14} style={{ fill: "currentColor" }} />
           </button>
         ) : (
-          <button className="ib send" aria-label="Send" disabled={busy || !value.trim()} onClick={onSend}>
-            <Icon name="up" size={15} strokeWidth={2} />
+          <button type="button" className="gc-go" aria-label="Send" title="Send" disabled={busy || !value.trim()} onClick={onSend}>
+            <ChatIcon name="up" strokeWidth={2.2} />
           </button>
         )}
       </div>

@@ -59,11 +59,11 @@ describe("Gravitre 3.0 chat surface", () => {
     expect(workspace).toContain("ChatWindowControls")
   })
 
-  it("applies Gravitre 3.0 window chrome to floating and expanded shells", () => {
+  it("gives the floating and expanded shells the one Chat window frame", () => {
     const float = source("components/gravitre/ai-floating-workspace.tsx")
     const shell = source("components/gravitre/ai-workspace-shell.tsx")
-    expect(float).toContain("WINDOW_CHROME.frame")
-    expect(shell).toContain("WINDOW_CHROME.frame")
+    expect(float).toContain("gc gc-win")
+    expect(shell).toContain("gc gc-win")
     expect(shell).not.toContain("shadow-2xl")
     expect(shell).not.toContain('className="dark flex min-h-12')
   })

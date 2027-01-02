@@ -129,7 +129,7 @@ function renderOffline(snapshot) {
   const n = Number(snapshot?.approvals || 0)
   gvSet(bodyEl, 
     h("div", { class: "note fade" }, gvIcon("wifioff", 14), h("span", null, at ? `You're offline. Showing what was saved at ${at}. We'll reconnect on our own.` : "You're offline. We'll reconnect on our own.")),
-    h("div", { class: "ask", style: { opacity: ".6" } }, h("input", { disabled: true, placeholder: "Reconnect to ask", "aria-label": "Ask" })),
+    h("div", { class: "gc gc-ask", style: { opacity: ".6" } }, h("input", { disabled: true, placeholder: "Reconnect to ask", "aria-label": "Ask" })),
     snapshot
       ? h("div", { class: "rowbtn", style: { cursor: "default" } }, iconBox("clock", "amber"), h("span", null, h("b", null, `${n} waiting`), at ? h("span", { class: "sub" }, ` as of ${at}`) : null))
       : null,
@@ -152,10 +152,10 @@ function askBox(agent) {
   })
   return h(
     "div",
-    { class: "ask" },
+    { class: "gc gc-ask" },
     agent ? h("span", { class: "chip flat", style: { height: "24px" } }, gvAgentAvatar(gvIdentity([agent], agent.name, agent.id), 18), agent.name) : null,
     input,
-    h("span", { class: "kbd" }, "Enter"),
+    h("button", { class: "gc-go", type: "button", "aria-label": "Ask", onclick: go }, gvIcon("up")),
   )
 }
 

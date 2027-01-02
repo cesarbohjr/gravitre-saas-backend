@@ -122,8 +122,8 @@ export function resolveContextualWindowDefault(hints: WindowManagerContextHints)
   if (hints.hasPendingApproval) return "floating"
   if (hints.hasActiveArtifact && !expert) return "expanded"
   if (expert) return "docked"
-  if (path === "/ai" || path.startsWith("/ai/")) return "expanded"
-  return "floating"
+  // The approved Chat design: a centred window over the page, unless something above needs the page beside it.
+  return "expanded"
 }
 
 export function readWindowManagerPreference(

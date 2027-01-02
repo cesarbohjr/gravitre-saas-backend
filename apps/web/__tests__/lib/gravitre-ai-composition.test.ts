@@ -16,8 +16,8 @@ describe("resolveWorkspaceComposition", () => {
     expect(resolveWorkspaceComposition({ preferred: "work", hasWork: false, approvalVisible: false }).reason).toBe("no-work")
   })
 
-  it("defaults to Split when work exists (the pre-Slice-1 behaviour)", () => {
-    expect(resolveWorkspaceComposition({ preferred: null, hasWork: true, approvalVisible: false }).composition).toBe("split")
+  it("stays on the conversation when work exists until someone asks for more", () => {
+    expect(resolveWorkspaceComposition({ preferred: null, hasWork: true, approvalVisible: false }).composition).toBe("conversation")
   })
 
   it("honours a remembered preference when work exists", () => {

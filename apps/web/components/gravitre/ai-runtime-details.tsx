@@ -17,7 +17,7 @@ import {
 import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 
 /** States that describe a settled turn worth inspecting. Live states change too fast to read. */
-const INSPECTABLE: ReadonlySet<AiRuntimeState> = new Set(["completed", "failed", "partial", "uncertain", "needs_approval", "blocked"])
+export const INSPECTABLE: ReadonlySet<AiRuntimeState> = new Set(["completed", "failed", "partial", "uncertain", "needs_approval", "blocked"])
 
 const ACTION_LABELS: Record<string, string> = {
   create_assignment: "Create an assignment", create_agent: "Create agent",
@@ -100,6 +100,10 @@ export function GravitreAIRuntimeDetails({
   executionResult,
   pendingTask,
   inspectorSide = "right",
+  quiet = false,
+  onRetry,
+  open: openFromMenu,
+  onOpenChange,
 }: {
   state: AiRuntimeState
   conversationId?: string | null
@@ -107,8 +111,17 @@ export function GravitreAIRuntimeDetails({
   executionResult?: ChatExecutionResult | null
   pendingTask?: ChatPendingTask | null
   inspectorSide?: "right" | "bottom"
+  /** The conversation already shows this state, so it is only said to a screen reader. */
+  quiet?: boolean
+  /** Sends the unanswered message again. Offered only when nothing ran for it. */
+  onRetry?: () => void
+  /** Set when the details are also opened from a menu. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [openHere, setOpenHere] = useState(false)
+  const open = openFromMenu ?? openHere
+  const setOpen = onOpenChange ?? setOpenHere
   const sendFailure = useAiSendFailure()
   // Only a failed turn with no action result is a send failure; an action's own failure keeps its copy.
   const failedSend = state === "failed" && executionResult?.success !== false ? sendFailure : null
@@ -124,18 +137,26 @@ export function GravitreAIRuntimeDetails({
   return (
     <>
       <GravitreAIRuntimeStatus
+        className={quiet ? "sr-only" : undefined}
         state={state}
         detail={statusDetail}
         action={
-          inspectable ? (
+          inspectable && !quiet ? (
+            <span className="flex items-center gap-1">
+            {failedSend?.answered && onRetry ? (
+              <button type="button" onClick={onRetry} className="gc-btn">
+                Try again
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setOpen(true)}
               data-gravitre-ai-runtime-details=""
-              className="rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--g-text-secondary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--g-brand)]/40"
+              className="rounded-sm px-1.5 py-0.5 text-[12.5px] font-medium text-[color:var(--g-text-secondary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--g-brand)]/40"
             >
               Details
             </button>
+            </span>
           ) : null
         }
       />

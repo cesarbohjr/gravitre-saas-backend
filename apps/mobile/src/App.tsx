@@ -339,6 +339,8 @@ export function App(props: {
             stillCurrent={stillCurrent}
             openApprovals={() => setTab("approvals")}
             openPage={(url) => void openPage(url)}
+            waiting={waiting?.scope === scope ? waiting.count : null}
+            appBase={pinned.appBase}
             openAt={askOpen?.ask ? null : askOpen}
             askFirst={askOpen?.ask ?? null}
             onAsked={() => setAskAt((at) => at && { ...at, ask: undefined })}

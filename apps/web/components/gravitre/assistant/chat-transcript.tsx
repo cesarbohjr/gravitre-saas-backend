@@ -1,19 +1,12 @@
 "use client"
 
-import { useCallback, useState, type ReactNode } from "react"
+import { type ReactNode } from "react"
 import { INTERRUPTED_REPLY_NOTE, isInterruptedReply } from "@/lib/interrupted-reply"
 import { AssistantMarkdown } from "@/components/gravitre/assistant/assistant-markdown"
 import { motion } from "framer-motion"
-import {
-  BookmarkPlus,
-  Copy,
-  Link2,
-  Pencil,
-  RefreshCw,
-} from "lucide-react"
+import { ArrowRight, BookmarkPlus, Copy, Link2, Pencil, RefreshCw, ThumbsUp } from "lucide-react"
 import type { UIMessage } from "ai"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
 import {
   Tooltip,
   TooltipContent,
@@ -21,16 +14,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { polishAssistantText } from "@/lib/plain-english"
-import {
-  CHAT_ACTION_RAIL_CLASS,
-  CHAT_ASSISTANT_BUBBLE_CLASS,
-  CHAT_BUBBLE_BASE_CLASS,
-  CHAT_PROSE_CLASS,
-  CHAT_ROLE_LABEL_CLASS,
-  CHAT_USER_BUBBLE_CLASS,
-  CHAT_WAITING_CLASS,
-} from "@/lib/chat-typography"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
+import { isApprovalPanelVisible } from "@/lib/gravitre-ai-runtime-state"
 import { ExplainabilityPanel } from "@/components/gravitre/assistant/explainability-panel"
 import type { ContextSourcesSummary } from "@/lib/context-sources"
 import {
@@ -56,7 +41,6 @@ import {
 } from "@/lib/chat-message-time"
 import { ReadAloudButton } from "@/components/gravitre/assistant/read-aloud-button"
 import { LiveVoiceTurnRow } from "@/components/gravitre/assistant/live-voice-turn"
-import { GravitreChatAvatar } from "@/components/gravitre/assistant/gravitre-chat-avatar"
 
 function extractToolInvocations(message: UIMessage): ToolInvocation[] {
   const invocations: ToolInvocation[] = []
@@ -82,13 +66,6 @@ function extractToolInvocations(message: UIMessage): ToolInvocation[] {
   }
   return invocations
 }
-
-/**
- * The assistant avatar lives in `GravitreChatAvatar`, which implements the
- * idle / thinking / speaking states from the design handoff. It is a filled 36px
- * circle carrying the mark, so it matches the user avatar's mass on the opposite
- * side of the thread — see that component for the sizing and asset rationale.
- */
 
 type ChatTranscriptProps = {
   messages: UIMessage[]
@@ -118,25 +95,30 @@ type ChatTranscriptProps = {
   onCopyLink?: (messageId: string) => void
   /** Honest no-op reporter when Save Question has no backend — parent shows toast. */
   onSaveQuestion?: (userMessageId: string, text: string) => void
-  /**
-   * Display name above the bubble (persona / department agent name).
-   * Does not change the avatar disc — that is always the Gravitre mark.
-   */
+  /** Who is answering. Read by a screen reader; the design shows no name rows. */
   assistantLabel?: string
   waitingLabel?: string
   isStreaming?: boolean
   agentStatusLabel?: string
   canContinueAfterStop?: boolean
   onContinueAfterStop?: () => void
+  /** Questions the answer stream suggested next. Under the last answer only. */
+  followUps?: string[] | null
+  onFollowUp?: (text: string) => void
+  /** Given only when the last answer can be told apart on the server, so the mark goes to the right one. */
+  onGoodAnswer?: () => void
+  goodAnswer?: "idle" | "sent"
 }
 
 function ActionIconButton({
   label,
   onClick,
+  pressed,
   children,
 }: {
   label: string
   onClick: () => void
+  pressed?: boolean
   children: ReactNode
 }) {
   return (
@@ -146,7 +128,9 @@ function ActionIconButton({
           type="button"
           aria-label={label}
           onClick={onClick}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-pressed={pressed}
+          disabled={pressed}
+          className="gc-ico"
         >
           {children}
         </button>
@@ -186,14 +170,11 @@ export function ChatTranscript({
   agentStatusLabel,
   canContinueAfterStop = false,
   onContinueAfterStop,
+  followUps,
+  onFollowUp,
+  onGoodAnswer,
+  goodAnswer = "idle",
 }: ChatTranscriptProps) {
-  // Which assistant message is currently being read aloud, so that message's
-  // avatar can switch to the speaking waveform. Only one can speak at a time.
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
-  const handleSpeakingChange = useCallback((messageId: string, isSpeaking: boolean) => {
-    setSpeakingMessageId((current) => (isSpeaking ? messageId : current === messageId ? null : current))
-  }, [])
-
   const resolvedWaiting = (() => {
     const cleaned = sanitizeUserActivityLabel(
       agentStatusLabel || waitingLabel || SAFE_STATUS_FALLBACK,
@@ -236,7 +217,7 @@ export function ChatTranscript({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-1 py-2">
+      <div className="gc-col gc-thread">
         {visible.map(({ message, index: sourceIndex }, visibleIndex) => {
           const isUser = message.role === "user"
           const text = uiMessageText(message)
@@ -254,7 +235,7 @@ export function ChatTranscript({
             ? text
             : looksLikeToolJson(text) && toolInvocations.length > 0
               ? ""
-              : polishAssistantText(text)
+              : polishAssistantText(text, { markdown: true })
           const showInlineStatus =
             isStreamingAssistant && !displayText.trim() && toolInvocations.length === 0
           const showModeChip = shouldShowDialogueModeChip({
@@ -268,235 +249,174 @@ export function ChatTranscript({
           const showDay = shouldShowDayDivider(visibleMessages, visibleIndex)
           const dayLabel = createdAt ? formatMessageDayDivider(createdAt) : null
           const exactTitle = createdAt ? formatMessageExactTime(createdAt) : undefined
-          const relativeLabel = createdAt ? formatMessageRelativeTime(createdAt) : null
+          const timeLabel = createdAt ? (
+            <time dateTime={createdAt} title={exactTitle} className={cn("gc-note mt-0 px-1 tabular-nums", !showRelative && "sr-only")}>
+              {showRelative ? formatMessageRelativeTime(createdAt) : exactTitle}
+            </time>
+          ) : null
 
           return (
             // By place, not by id: a message gets another id when its saved copy is loaded, seconds after the answer, and what
             // somebody had opened under it would close.
             <div key={`${conversationId ?? ""}:${sourceIndex}`} className="contents">
-            {showDay && dayLabel ? (
-              <div className="flex justify-center py-1">
-                <span className="rounded-full bg-[color:var(--chat-surface,var(--muted))] px-2.5 py-0.5 text-[10px] text-[color:var(--chat-surface-muted,var(--g-text-muted))]">
-                  {dayLabel}
-                </span>
-              </div>
-            ) : null}
+            {showDay && dayLabel ? <p className="gc-day">{dayLabel}</p> : null}
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18 }}
               id={`msg-${message.id}`}
               data-message-id={message.id}
-              className={cn(
-                "group/msg flex gap-2",
-                isUser ? "flex-row-reverse" : "flex-row",
-              )}
+              data-role={message.role}
+              className="gc-turn"
             >
-              {/* User turns carry no avatar: "You" already names the author, and a
-                  second colored disc competed with the assistant mark. */}
-              {isUser ? null : (
-                <GravitreChatAvatar
-                  state={
-                    speakingMessageId === message.id
-                      ? "speaking"
-                      : isStreamingAssistant ||
-                          toolInvocations.some((invocation) => invocation.state === "call")
-                        ? "searching"
-                        : showAgentWorking && isLastAssistant
-                          ? "thinking"
-                          : "idle"
-                  }
-                  title={resolvedWaiting}
-                />
-              )}
-
-              <div
-                className={cn(
-                  "flex min-w-0 max-w-[min(720px,90%)] flex-col",
-                  isUser ? "items-end" : "items-start",
-                )}
-              >
-                <div
-                  className={cn(
-                    "flex items-baseline gap-2",
-                    isUser ? "flex-row-reverse" : "flex-row",
-                  )}
-                >
-                  <p className={CHAT_ROLE_LABEL_CLASS}>{isUser ? "You" : assistantLabel}</p>
-                  {createdAt ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <time
-                          dateTime={createdAt}
-                          title={exactTitle}
-                          className={cn(
-                            "cursor-default text-[11px] text-muted-foreground tabular-nums",
-                            !showRelative && "sr-only",
-                          )}
-                        >
-                          {showRelative ? relativeLabel : exactTitle}
-                        </time>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="text-xs font-normal tabular-nums">
-                        {exactTitle}
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : null}
-                </div>
-                <div
-                  className={cn(
-                    CHAT_BUBBLE_BASE_CLASS,
-                    isUser ? CHAT_USER_BUBBLE_CLASS : CHAT_ASSISTANT_BUBBLE_CLASS,
-                  )}
-                  title={exactTitle}
-                >
-                  {isUser ? (
+              <span className="sr-only">{isUser ? "You said" : `${assistantLabel} answered`}</span>
+              {isUser ? (
+                <>
+                  <div className="gc-u" title={exactTitle}>
                     <p className="whitespace-pre-wrap">{text}</p>
-                  ) : (
-                    <div className={CHAT_PROSE_CLASS}>
-                      {toolInvocations.length > 0 ? (
-                        <ToolExecutionGroup invocations={toolInvocations} />
-                      ) : null}
-                      {showInlineStatus ? (
-                        <ThinkingRow label={resolvedWaiting} active className="mb-2" />
-                      ) : null}
-                      {showModeChip ? (
-                        <DialogueModeChip mode={dialogueMode} className="mb-2" />
-                      ) : null}
-                      {displayText.trim() ? (
-                        dialogueMode === "clarify" && isLastAssistant ? (
-                          <ClarificationMessage>
-                            <AssistantMarkdown>{displayText}</AssistantMarkdown>
-                          </ClarificationMessage>
-                        ) : (
+                  </div>
+                  <div className="gc-rail">
+                    {timeLabel}
+                    {onEditResend ? (
+                      <ActionIconButton label="Edit & resend" onClick={() => onEditResend(message.id, text)}>
+                        <Pencil aria-hidden />
+                      </ActionIconButton>
+                    ) : null}
+                    {onCopyText ? (
+                      <ActionIconButton label="Copy text" onClick={() => onCopyText(text)}>
+                        <Copy aria-hidden />
+                      </ActionIconButton>
+                    ) : null}
+                    {conversationId && onCopyLink ? (
+                      <ActionIconButton label="Copy link" onClick={() => onCopyLink(message.id)}>
+                        <Link2 aria-hidden />
+                      </ActionIconButton>
+                    ) : null}
+                    {onSaveQuestion ? (
+                      <ActionIconButton label="Save question" onClick={() => onSaveQuestion(message.id, text)}>
+                        <BookmarkPlus aria-hidden />
+                      </ActionIconButton>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <div className="gc-a">
+                  <div>
+                    <ToolExecutionGroup
+                      invocations={toolInvocations}
+                      current={isStreamingAssistant && !displayText.trim() ? resolvedWaiting : undefined}
+                      waitingForApproval={
+                        isLastAssistant && !isStreamingAssistant && dialogueMode === "confirm" && Boolean(pendingTask?.type)
+                      }
+                    />
+                    {showInlineStatus ? <ThinkingRow label={resolvedWaiting} active /> : null}
+                    {showModeChip && !isApprovalPanelVisible({ dialogueMode, pendingTask }) ? <DialogueModeChip mode={dialogueMode} className="mb-2" /> : null}
+                    {displayText.trim() ? (
+                      dialogueMode === "clarify" && isLastAssistant ? (
+                        <ClarificationMessage>
                           <AssistantMarkdown>{displayText}</AssistantMarkdown>
-                        )
-                      ) : null}
-                      {isStreamingAssistant && displayText.trim() && moreIsComing(message) ? (
-                        <ThinkingRow label={resolvedWaiting} active className="mt-2" />
-                      ) : null}
-                      {isInterruptedReply(message) && displayText.trim() ? (
-                        <p className="mt-1 text-xs text-muted-foreground" data-interrupted-reply>
-                          {INTERRUPTED_REPLY_NOTE}
-                        </p>
-                      ) : null}
+                        </ClarificationMessage>
+                      ) : (
+                        <AssistantMarkdown>{displayText}</AssistantMarkdown>
+                      )
+                    ) : null}
+                    {isStreamingAssistant && displayText.trim() && moreIsComing(message) ? (
+                      <ThinkingRow label={resolvedWaiting} active className="mt-2" />
+                    ) : null}
+                    {isInterruptedReply(message) && displayText.trim() ? (
+                      <p className="gc-note" data-interrupted-reply>
+                        {INTERRUPTED_REPLY_NOTE}
+                      </p>
+                    ) : null}
+                    {isLastAssistant ? (
+                      <ChatExecutionPanel
+                        dialogueMode={dialogueMode}
+                        executionResult={executionResult}
+                        pendingTask={pendingTask}
+                        confirming={confirmExecuting}
+                        onConfirm={onConfirmExecution}
+                        onReject={onRejectExecution}
+                        onModify={onModifyExecution}
+                        canApprove={canApprove}
+                        answerText={displayText}
+                      />
+                    ) : null}
+                  </div>
+                  {isStreamingAssistant ? null : (
+                    <div className="gc-meta">
                       <AssistantSourceLinks
                         invocations={toolInvocations}
                         contextSources={isLastAssistant ? contextSources : null}
                       />
-                      {isLastAssistant ? (
-                        <>
-                          <ChatExecutionPanel
-                            dialogueMode={dialogueMode}
-                            executionResult={executionResult}
-                            pendingTask={pendingTask}
-                            confirming={confirmExecuting}
-                            onConfirm={onConfirmExecution}
-                            onReject={onRejectExecution}
-                            onModify={onModifyExecution}
-                            canApprove={canApprove}
-                            answerText={displayText}
-                          />
-                          <ExplainabilityPanel
-                            explanation={explainability}
-                            contextExplanation={contextExplanation}
-                            contextSources={contextSources}
-                            toolInvocations={toolInvocations}
-                          />
-                        </>
+                      {text.trim() && onCopyText ? (
+                        <ActionIconButton label="Copy text" onClick={() => onCopyText(text)}>
+                          <Copy aria-hidden />
+                        </ActionIconButton>
                       ) : null}
+                      {isLastAssistant && onRegenerate ? (
+                        <ActionIconButton label="Regenerate" onClick={() => onRegenerate(message.id)}>
+                          <RefreshCw aria-hidden />
+                        </ActionIconButton>
+                      ) : null}
+                      {displayText.trim() ? (
+                        <ReadAloudButton messageId={message.id} text={displayText} compact className="gc-ico" />
+                      ) : null}
+                      {isLastAssistant && onGoodAnswer ? (
+                        <ActionIconButton
+                          label={goodAnswer === "sent" ? "Marked as a good answer" : "Good answer"}
+                          onClick={onGoodAnswer}
+                          pressed={goodAnswer === "sent"}
+                        >
+                          <ThumbsUp aria-hidden />
+                        </ActionIconButton>
+                      ) : null}
+                      {conversationId && onCopyLink ? (
+                        <ActionIconButton label="Copy link" onClick={() => onCopyLink(message.id)}>
+                          <Link2 aria-hidden />
+                        </ActionIconButton>
+                      ) : null}
+                      {isLastAssistant ? (
+                        <ExplainabilityPanel
+                          explanation={explainability}
+                          contextExplanation={contextExplanation}
+                          contextSources={contextSources}
+                          toolInvocations={toolInvocations}
+                        />
+                      ) : null}
+                      {timeLabel}
                     </div>
                   )}
-                </div>
-
-                <div className={cn(CHAT_ACTION_RAIL_CLASS, isUser && "flex-row-reverse")}>
-                  {!isUser && displayText.trim() ? (
-                    <ReadAloudButton
-                      messageId={message.id}
-                      text={displayText}
-                      compact
-                      onSpeakingChange={handleSpeakingChange}
-                    />
-                  ) : null}
-                  {text.trim() && onCopyText ? (
-                    <ActionIconButton label="Copy text" onClick={() => onCopyText(text)}>
-                      <Copy className="h-3.5 w-3.5" />
-                    </ActionIconButton>
-                  ) : null}
-                  {!isUser && isLastAssistant && onRegenerate ? (
-                    <ActionIconButton
-                      label="Regenerate"
-                      onClick={() => onRegenerate(message.id)}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </ActionIconButton>
-                  ) : null}
-                  {conversationId && onCopyLink ? (
-                    <ActionIconButton
-                      label="Copy link"
-                      onClick={() => onCopyLink(message.id)}
-                    >
-                      <Link2 className="h-3.5 w-3.5" />
-                    </ActionIconButton>
-                  ) : null}
-                  {isUser && text.trim() && onSaveQuestion ? (
-                    <ActionIconButton
-                      label="Save question"
-                      onClick={() => onSaveQuestion(message.id, text)}
-                    >
-                      <BookmarkPlus className="h-3.5 w-3.5" />
-                    </ActionIconButton>
-                  ) : null}
-                  {isUser && onEditResend && text.trim() ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-[11px] text-muted-foreground"
-                      onClick={() => onEditResend(message.id, text)}
-                    >
-                      <Pencil className="mr-1 h-3 w-3" />
-                      Edit & resend
-                    </Button>
+                  {isLastAssistant && !isStreamingAssistant ? (
+                    <>
+                      {followUps?.length && onFollowUp && !pendingTask?.type ? (
+                        <div className="gc-follow" role="group" aria-label="Ask next">
+                          {followUps.slice(0, 3).map((question) => (
+                            <button key={question} type="button" onClick={() => onFollowUp(question)}>
+                              <ArrowRight aria-hidden />
+                              <span>{question}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
-              </div>
+              )}
             </motion.div>
             </div>
           )
         })}
 
         {canContinueAfterStop && onContinueAfterStop && !isStreaming ? (
-          <div className="flex justify-start pl-10">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-[11px]"
-              onClick={onContinueAfterStop}
-            >
+          <div>
+            <button type="button" className="gc-btn" onClick={onContinueAfterStop}>
               Continue
-            </Button>
+            </button>
           </div>
         ) : null}
 
         {showAgentWorking && !visible.some(({ message }) => message.id === lastMessage?.id && message.role === "assistant" && isStreaming) ? (
-          <div className="flex gap-2.5">
-            <GravitreChatAvatar state="thinking" title={resolvedWaiting} />
-            <div className="flex min-w-0 max-w-[min(720px,90%)] flex-col items-start">
-              <p className={CHAT_ROLE_LABEL_CLASS}>{assistantLabel}</p>
-              <div
-                className={cn(
-                  CHAT_BUBBLE_BASE_CLASS,
-                  CHAT_ASSISTANT_BUBBLE_CLASS,
-                  "flex items-center gap-2",
-                  CHAT_WAITING_CLASS,
-                )}
-              >
-                {resolvedWaiting}
-              </div>
-            </div>
-          </div>
+          <ThinkingRow label={resolvedWaiting} active />
         ) : null}
         <LiveVoiceTurnRow conversationId={conversationId} assistantLabel={assistantLabel} />
       </div>

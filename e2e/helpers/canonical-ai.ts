@@ -115,3 +115,20 @@ export async function openHelper(page: Page) {
     api?.restoreFromHelper()
   })
 }
+
+/** The message box, by the name assistive tech reads. */
+export const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message Gravitre" })
+
+/** A window control, wherever this window keeps it: a header button or the More menu. */
+export async function windowControl(page: Page, id: string) {
+  const button = page.locator(`button[data-chat-window-control='${id}']`)
+  if (!(await button.count())) await page.getByRole("button", { name: "More chat options" }).click()
+  await page.locator(`[data-chat-window-control='${id}']`).click()
+}
+
+/** Chat opens as the centred window; this puts it in the floating one. */
+export async function openFloating(page: Page) {
+  await openHelper(page)
+  await waitForRuntime(page)
+  await windowControl(page, "collapseToFloat")
+}

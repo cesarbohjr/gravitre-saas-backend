@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { RADIUS, TYPE } from "@/lib/design-system"
 import { NucleoApproval } from "@/components/icons/nucleo/semantic"
+import { ProviderLogo } from "@/components/gravitre/provider-logo"
+import { providerLogoSrc } from "@/lib/provider-registry"
 import { humanizeToolName } from "@/lib/assignment-signals"
 import { looksLikeCode } from "@/lib/display-names"
 import type { PreActionCardPayload, PreActionRiskLevel } from "@/lib/pre-action-card"
@@ -74,24 +76,82 @@ export function PreActionCard({
       ? `/ai?conversation=${encodeURIComponent(payload.conversationId)}`
       : null
 
-  const title =
-    variant === "chat"
-      ? payload.requiresApproval
-        ? hideActions ? "Needs approval" : "Needs your approval"
-        : "Ready to run"
-      : "Pre-action review"
+  const title = "Pre-action review"
 
   const showAction = Boolean(payload.action && payload.action !== payload.title)
   const hasFacts =
     Boolean(payload.entity) || showAction || Boolean(payload.estimatedImpact) || Boolean(payload.approvalReason)
   const showActions = !hideActions && Boolean(onApprove || onReject || onModify || modifyHref)
 
+  if (variant === "chat") {
+    const app = payload.entity?.trim()
+    return (
+      <div
+        className={cn("gc-ok not-prose", className)}
+        data-testid="pre-action-card"
+        data-source={payload.source}
+        data-risk={payload.riskLevel || ""}
+        data-impact={payload.estimatedImpact || ""}
+      >
+        <div className="gc-ok-h">
+          <span className="ic">
+            {app && providerLogoSrc(app) ? (
+              <ProviderLogo provider={app} size="sm" decorative />
+            ) : (
+              <NucleoApproval className="h-4 w-4" aria-hidden />
+            )}
+          </span>
+          <div>
+            <p>{payload.title}</p>
+            {app ? <small>{sentenceCase(app)}</small> : null}
+          </div>
+          <span className="gc-pill">{payload.requiresApproval ? "Needs approval" : "Ready to run"}</span>
+        </div>
+        <div className="gc-ok-b">
+          {payload.description ? <p>{payload.description}</p> : null}
+          {hasFacts || payload.riskLevel ? (
+            <dl className="gc-rows" data-testid="pre-action-explain">
+              {payload.estimatedImpact ? <><dt>Changes</dt><dd>{payload.estimatedImpact}</dd></> : null}
+              {payload.approvalReason ? <><dt>Why</dt><dd>{sentenceCase(payload.approvalReason)}</dd></> : null}
+              {showAction ? <><dt>Action</dt><dd>{looksLikeCode(payload.action) ? humanizeToolName(payload.action as string) : payload.action}</dd></> : null}
+              {payload.riskLevel ? <><dt>Risk</dt><dd>{RISK_LABEL[payload.riskLevel].replace(" risk", "")}</dd></> : null}
+            </dl>
+          ) : null}
+        </div>
+        {footer ? (
+          <div className="gc-ok-f">{footer}</div>
+        ) : showActions ? (
+          <div className="gc-ok-f">
+            {onApprove ? (
+              <button type="button" className="gc-btn" data-kind="main" disabled={confirming} onClick={onApprove}>
+                {confirming ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}
+                {approveLabel || (confirming ? "Approving…" : "Approve")}
+              </button>
+            ) : null}
+            {onModify ? (
+              <button type="button" className="gc-btn" disabled={confirming} onClick={onModify} title={payload.modifyHint}>
+                Modify
+              </button>
+            ) : null}
+            {modifyHref ? <Link href={modifyHref} className="gc-btn" title={payload.modifyHint}>Modify</Link> : null}
+            {onReject ? (
+              <button type="button" className="gc-btn" data-kind="quiet" disabled={confirming} onClick={onReject}>
+                Reject
+              </button>
+            ) : null}
+            {onApprove && payload.requiresApproval ? <span className="note">Nothing runs until you approve</span> : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <div
       className={cn(
         "overflow-hidden border bg-card text-sm",
         RADIUS.card,
-        variant === "chat" ? "border-[color:var(--warning)]/35" : "border-border",
+        "border-border",
         className,
       )}
       data-testid="pre-action-card"
@@ -102,8 +162,7 @@ export function PreActionCard({
       <div className="flex items-center justify-between gap-3 px-4 pt-3.5">
         <div
           className={cn(
-            "flex min-w-0 items-center gap-1.5 text-xs font-medium",
-            variant === "chat" ? "text-[color:var(--warning)]" : "text-muted-foreground",
+            "flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground",
           )}
         >
           <NucleoApproval className="h-3.5 w-3.5 shrink-0" aria-hidden />

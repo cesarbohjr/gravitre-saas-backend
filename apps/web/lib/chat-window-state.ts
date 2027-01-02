@@ -82,11 +82,24 @@ export const CHAT_WINDOW_CONTROLS: Record<ChatSurface, readonly ChatWindowContro
   floating: ["expand", "dock", "fullscreen", "minimizeToHelper"],
   docked: ["undock", "expand", "fullscreen", "minimizeToHelper"],
   expanded: ["collapseToFloat", "dock", "fullscreen", "minimizeToHelper"],
-  fullscreen: ["exitFullscreen", "collapseToFloat", "minimizeToHelper"],
+  fullscreen: ["dock", "exitFullscreen", "collapseToFloat", "minimizeToHelper"],
   // The /ai page. It shipped with no window controls, and because /ai also hides
   // the floating launcher by design, that was a surface with no exit at all.
   // "Open as floating window" is the exit: it produces a window that has the
   // full set.
+  embedded: ["openAsFloat"],
+}
+
+/**
+ * The ones the header shows as icons, as the approved Chat design does. Every other control in the
+ * manifest stays one step away, in the header's More menu.
+ */
+export const CHAT_WINDOW_HEADER_CONTROLS: Record<ChatSurface, readonly ChatWindowControlId[]> = {
+  float: ["expand", "minimizeToHelper"],
+  floating: ["expand", "minimizeToHelper"],
+  docked: ["expand", "minimizeToHelper"],
+  expanded: ["dock", "fullscreen", "minimizeToHelper"],
+  fullscreen: ["dock", "exitFullscreen", "minimizeToHelper"],
   embedded: ["openAsFloat"],
 }
 

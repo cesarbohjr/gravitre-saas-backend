@@ -29,8 +29,8 @@ vi.mock("@/components/gravitre/ai-work-canvas", () => ({
   },
 }))
 vi.mock("@/components/gravitre/ai-workspace-shell", () => ({
-  GravitreAIWorkspaceShell: ({ headerAccessory, children }: { headerAccessory: unknown; children: unknown }) => [
-    createElement("div", { key: "header" }, headerAccessory as never),
+  GravitreAIWorkspaceShell: ({ menu, children }: { menu: unknown; children: unknown }) => [
+    createElement(ChatWindowControls, { key: "header", surface: "expanded", handlers: {}, menu: menu as never }),
     createElement("div", { key: "body" }, children as never),
   ],
 }))
@@ -39,8 +39,11 @@ import {
   GravitreAIWorkspaceShellBridge,
   type GravitreAIWorkspaceShellBridgeProps,
 } from "@/app/(app)/ai/_components/ai-workspace-shell-bridge"
+import { ChatWindowControls } from "@/components/gravitre/chat-window-controls"
+import { choose, menuItem, openMenu, prepareMenus } from "../helpers/chat-menu"
 import { writeCompositionPreference } from "@/lib/gravitre-ai-composition"
 
+prepareMenus()
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -107,20 +110,24 @@ function render(p: GravitreAIWorkspaceShellBridgeProps) {
 }
 
 const body = () => container.querySelector("[data-gravitre-ai-composition-body]")
-const transcriptWrapper = () => container.querySelector('[data-stub="transcript"]')!.parentElement!
+const transcriptWrapper = () => container.querySelector('[data-stub="transcript"]')!.closest("[data-chat-scroll]") as HTMLElement
 
 describe("composition", () => {
-  it("is Conversation with no Work/Split switch when there is no work", () => {
+  it("is Conversation with no Work/Split switch when there is no work", async () => {
     render(props())
     expect(body()?.getAttribute("data-gravitre-ai-composition-body")).toBe("conversation")
-    const labels = Array.from(container.querySelectorAll('[role="group"] button, [role="radiogroup"] button')).map((b) => b.textContent)
-    expect(labels).not.toContain("Work")
-    expect(labels).not.toContain("Split")
+    await openMenu()
+    expect(menuItem("Work")).toBeNull()
+    expect(menuItem("Split")).toBeNull()
     expect(calls.canvas).toBe(0)
   })
 
-  it("defaults to Split when real work exists", () => {
+  it("stays on the conversation when work exists, and offers the work beside it", async () => {
     render(props({ executionResult: { success: true, title: "Created contact" } }))
+    expect(body()?.getAttribute("data-gravitre-ai-composition-body")).toBe("conversation")
+    expect(calls.canvas).toBe(0)
+    await openMenu()
+    await choose("Split")
     expect(body()?.getAttribute("data-gravitre-ai-composition-body")).toBe("split")
     expect(calls.canvas).toBeGreaterThan(0)
   })
@@ -149,11 +156,11 @@ describe("composition", () => {
     )
   })
 
-  it("choosing a composition is remembered and re-renders from the store", () => {
+  it("choosing a composition is remembered and re-renders from the store", async () => {
     render(props({ executionResult: { success: true, title: "Created contact" } }))
-    const conversationButton = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Conversation")!
-    act(() => conversationButton.click())
-    expect(window.localStorage.getItem("gravitre.ai.composition.v1")).toBe("conversation")
-    expect(body()?.getAttribute("data-gravitre-ai-composition-body")).toBe("conversation")
+    await openMenu()
+    await choose("Work")
+    expect(window.localStorage.getItem("gravitre.ai.composition.v1")).toBe("work")
+    expect(body()?.getAttribute("data-gravitre-ai-composition-body")).toBe("work")
   })
 })

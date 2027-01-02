@@ -96,7 +96,7 @@ describe("Sources under a reply", () => {
   it("lists context sources even when no tool ran", async () => {
     await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources(streamed)} />)
     const text = host.textContent ?? ""
-    expect(text).toContain("Sources (2)")
+    expect(text).toContain("2 sources")
     expect([...host.querySelectorAll("ul")].map((l) => [l.getAttribute("aria-label"), l.children.length])).toEqual([["Context used for this answer", 2], ["Also used", 1]])
     expect(text).toContain("Discount policy")
     expect(host.querySelector('a[href="/ai/help/context"]')).toBeTruthy()
@@ -104,8 +104,8 @@ describe("Sources under a reply", () => {
 
   it("never calls something a source that doesn't open at a passage", async () => {
     await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources({ ...streamed, used: [streamed.used[2], { name: "Industry report", kind: "Web" }] })} />)
-    expect(host.querySelector("summary")?.textContent).toBe("Also used (2)")
-    expect(host.textContent).not.toContain("Sources")
+    expect(host.querySelector("summary")?.textContent).toMatch(/Also used 2$/)
+    expect(host.querySelector("summary")?.textContent).not.toMatch(/source/i)
     expect(host.querySelectorAll("li button").length).toBe(0)
   })
 
@@ -117,7 +117,7 @@ describe("Sources under a reply", () => {
         contextSources={null}
       />,
     )
-    expect(host.querySelector("summary")?.textContent).toBe("Sources (1)")
+    expect(host.querySelector("summary")?.textContent).toMatch(/1 source$/)
     expect(host.textContent).toMatch(/Returns policy.*Also used.*Industry page/)
     expect(host.querySelector('a[href="https://example.com/a"]')).toBeTruthy()
   })
@@ -209,7 +209,7 @@ describe("a cited document opens the passage it was used for", () => {
     swr.answer = {}
     swr.asked.length = 0
     await render(<AssistantSourceLinks invocations={[]} contextSources={parseContextSources({ summary: "", used, skipped: [] })} />)
-    expect(host.textContent).toContain("Sources (4)")
+    expect(host.textContent).toContain("4 sources")
     await press("FTC")
     expect(document.querySelector("blockquote")!.textContent).toBe("Rule one")
     expect(document.body.textContent).not.toContain("Open page")
@@ -228,7 +228,7 @@ describe("a cited document opens the passage it was used for", () => {
   it("a page found by a web search opens at the text that was found", async () => {
     const found = { toolCallId: "t", toolName: "searchWeb", state: "result", args: {}, result: { results: [{ title: "Rates", url: "https://a.test/1", snippet: "4.5% in May" }, { title: "Empty", url: "https://a.test/2" }] } }
     await render(<AssistantSourceLinks invocations={[found as never]} />)
-    expect(host.textContent).toContain("Sources (1)")
+    expect(host.textContent).toContain("1 source")
     await press("Rates")
     expect(document.querySelector("blockquote")!.textContent).toBe("4.5% in May")
   })

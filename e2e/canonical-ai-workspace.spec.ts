@@ -1,5 +1,14 @@
 import { test, expect } from "@playwright/test"
-import { mockCanonicalChat, openHelper, readAiDebug, waitForRuntime, waitForTestApi } from "./helpers/canonical-ai"
+import {
+  messageBox,
+  mockCanonicalChat,
+  openFloating,
+  openHelper,
+  readAiDebug,
+  waitForRuntime,
+  waitForTestApi,
+  windowControl,
+} from "./helpers/canonical-ai"
 
 const SHOTS = "e2e/artifacts/phase-1b"
 
@@ -17,35 +26,38 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await openHelper(page)
     await waitForRuntime(page)
 
-    await expect(page.locator("[data-gravitre-float-workspace]")).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator("[data-gravitre-ai-shell]")).toBeVisible({ timeout: 30_000 })
     let debug = await readAiDebug(page)
     expect(debug?.liveInstanceCount).toBe(1)
-    // G-STRUCT A3: first launcher open with no stored preference resolves to the contextual default.
-    expect(debug?.canonicalPresentation).toBe("floating")
+    // First open with no stored preference: the centred window of the approved Chat design.
+    expect(debug?.canonicalPresentation).toBe("expanded")
     const instanceA = debug?.currentInstanceId
     expect(instanceA).toBeTruthy()
+    await windowControl(page, "collapseToFloat")
+    await expect(page.locator("[data-gravitre-float-workspace]")).toBeVisible({ timeout: 30_000 })
+    expect((await readAiDebug(page))?.currentInstanceId).toBe(instanceA)
     await page.screenshot({ path: `${SHOTS}/compact.png`, fullPage: true })
 
-    await page.locator("[data-chat-window-control='expand']").click()
+    await windowControl(page, "expand")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("expanded")
     debug = await readAiDebug(page)
     expect(debug?.liveInstanceCount).toBe(1)
     expect(debug?.currentInstanceId).toBe(instanceA)
     await page.screenshot({ path: `${SHOTS}/expanded.png`, fullPage: true })
 
-    await page.locator("[data-chat-window-control='fullscreen']").click()
+    await windowControl(page, "fullscreen")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("fullscreen")
     debug = await readAiDebug(page)
     expect(debug?.liveInstanceCount).toBe(1)
     expect(debug?.currentInstanceId).toBe(instanceA)
     await page.screenshot({ path: `${SHOTS}/fullscreen.png`, fullPage: true })
 
-    await page.locator("[data-chat-window-control='collapseToFloat']").click()
+    await windowControl(page, "collapseToFloat")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("compact")
     debug = await readAiDebug(page)
     expect(debug?.currentInstanceId).toBe(instanceA)
 
-    await page.locator("[data-chat-window-control='minimizeToHelper']").click()
+    await windowControl(page, "minimizeToHelper")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("minimized")
     await expect(page.locator("[data-gravitre-ai-helper]")).toBeVisible()
     debug = await readAiDebug(page)
@@ -152,16 +164,15 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     const posts = await mockCanonicalChat(page, { slowMs: 400 })
     await page.goto("/e2e/shots/home")
     await expect(page.locator("[data-gravitre-ai-helper]")).toBeVisible({ timeout: 60_000 })
-    await openHelper(page)
-    await waitForRuntime(page)
+    await openFloating(page)
 
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await expect(composer).toBeVisible({ timeout: 30_000 })
     await composer.fill("What is the Northwind pipeline?")
     await composer.press("Enter")
 
     await expect.poll(async () => (await readAiDebug(page))?.chatSubmitCount ?? 0).toBeGreaterThanOrEqual(1)
-    await page.locator("[data-chat-window-control='expand']").click()
+    await windowControl(page, "expand")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("expanded")
     await expect.poll(() => posts.length).toBe(1)
     const debug = await readAiDebug(page)
@@ -177,10 +188,10 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await waitForRuntime(page)
     const instance = (await readAiDebug(page))?.currentInstanceId
 
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await composer.fill("Continue this answer.")
     await composer.press("Enter")
-    await page.locator("[data-chat-window-control='minimizeToHelper']").click()
+    await windowControl(page, "minimizeToHelper")
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("minimized")
     await openHelper(page)
     const debug = await readAiDebug(page)
@@ -230,7 +241,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await helper.press("Enter")
     await waitForRuntime(page)
     expect((await readAiDebug(page))?.liveInstanceCount).toBe(1)
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await expect(composer).toBeVisible()
     await page.keyboard.press("Escape")
     const afterEscape = await readAiDebug(page)
@@ -266,7 +277,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
       api?.restoreFromHelper()
     })
     await waitForRuntime(page)
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await composer.fill("What is slow in our AI pipeline?")
     await composer.press("Enter")
     // Dev-mode Strict Mode can post the first prompt twice; wait for the workflows-page post itself.
@@ -286,7 +297,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await expect.poll(async () => (await readAiDebug(page))?.agentScopeName).toBe("Inbound Lead Triage")
     await expect(page.locator("[data-gravitre-ai-context]")).toContainText("Talking with Inbound Lead Triage")
     expect((await readAiDebug(page))?.liveInstanceCount).toBe(1)
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await expect(composer).toBeVisible({ timeout: 30_000 })
     await composer.fill("What should I prioritize today?")
     await composer.press("Enter")
@@ -361,7 +372,7 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     const posts = await mockCanonicalChat(page)
     await page.goto("/e2e/shots/ai?prompt=hello-from-query&mode=chat")
     await waitForRuntime(page)
-    const composer = page.getByPlaceholder("Ask Gravitre", { exact: true })
+    const composer = messageBox(page)
     await expect(composer).toBeVisible({ timeout: 60_000 })
     await expect.poll(async () => (await readAiDebug(page))?.canonicalPresentation).toBe("fullscreen")
     await expect.poll(() => posts.length).toBeGreaterThanOrEqual(1)

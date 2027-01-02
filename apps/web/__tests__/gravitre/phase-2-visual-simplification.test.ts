@@ -6,11 +6,11 @@ const webRoot = resolve(__dirname, "../..")
 
 describe("UX Reset Phase 2 — visual simplification", () => {
   it("empty landing is identity + composer + text suggestions, not a mode dashboard", () => {
-    const src = readFileSync(resolve(webRoot, "app/(app)/ai/_components/ai-landing.tsx"), "utf8")
-    expect(src).toMatch(/What do you want to get done/)
+    const src = readFileSync(resolve(webRoot, "app/(app)/ai/_components/ai-starting-state.tsx"), "utf8")
+    expect(src).toMatch(/What can I do for you\?/)
     expect(src).not.toMatch(/One surface, three modes/)
     expect(src).not.toMatch(/AI_MODES\.map/)
-    expect(src).toMatch(/data-gravitre-ai-landing/)
+    expect(src).toMatch(/data-gravitre-ai-start/)
   })
 
   it("Ask Gravitre entry is not a nested product card", () => {

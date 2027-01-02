@@ -31,7 +31,7 @@ describe("window manager contextual default (G-STRUCT Option A)", () => {
   it("does not force docked as the universal default", () => {
     expect(
       resolveContextualWindowDefault({ pathname: "/dashboard", viewportWidth: 1280 }),
-    ).toBe("floating")
+    ).toBe("expanded")
     expect(resolveContextualWindowDefault({ pathname: "/ai", viewportWidth: 1280 })).toBe("expanded")
   })
 

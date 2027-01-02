@@ -33,6 +33,12 @@ const GV_ICONS = {
   search: "M21 21l-4.3-4.3 M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
   swap: "M7 16V4 M3 8l4-4 4 4 M17 8v12 M21 16l-4 4-4-4",
   dot: "M12 12h.01",
+  copy: "M9 9h11v11H9z M5 15H4V4h11v1",
+  check: "M20 6 9 17l-5-5",
+  redo: "M20 11a8 8 0 1 0-.9 5 M20 5v6h-6",
+  speak: "M11 5 6 9H2v6h4l5 4z M15.5 8.5a5 5 0 0 1 0 7 M18.5 5.5a9 9 0 0 1 0 13",
+  wave: "M4 10v4 M8 7v10 M12 4v16 M16 7v10 M20 10v4",
+  shield: "M12 3l7 3v5c0 4.4-3 8.3-7 10-4-1.7-7-5.6-7-10V6z M9 12l2 2 4-4",
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg"
@@ -106,6 +112,41 @@ function gvSet(el, ...kids) {
 
 function gvAdd(el, ...kids) {
   el.append(...kids.flat().filter((k) => k != null && k !== false))
+}
+
+/** An answer's words with its bold, code, links and lists. Everything is added as text, never as HTML. */
+function gvRich(text) {
+  const inline = (line) => {
+    const out = []
+    let from = 0
+    for (const m of line.matchAll(/\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+      out.push(line.slice(from, m.index))
+      out.push(m[1] ? h("b", null, m[1]) : m[2] ? h("code", null, m[2]) : h("a", { href: m[4], target: "_blank", rel: "noreferrer" }, m[3]))
+      from = m.index + m[0].length
+    }
+    return [...out, line.slice(from)]
+  }
+  const blocks = []
+  let list = null
+  let para = null
+  for (const line of String(text || "").split("\n")) {
+    const item = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/)
+    if (item) {
+      const tag = item[1] ? "OL" : "UL"
+      if (list?.tagName !== tag) blocks.push((list = h(tag.toLowerCase(), item[1] ? { start: item[1] } : null)))
+      list.append(h("li", null, inline(item[2])))
+      para = null
+    } else if (!line.trim()) {
+      para = null // A list goes on across an empty line, so its numbers do too.
+    } else {
+      list = null
+      const head = line.match(/^#{1,6}\s+(.*)$/)
+      if (para && !head) para.append("\n", ...inline(line))
+      else blocks.push((para = h("p", null, head ? h("b", null, inline(head[1])) : inline(line))))
+      if (head) para = null
+    }
+  }
+  return blocks
 }
 
 function gvSend(message) {
@@ -359,12 +400,13 @@ function gvInitials(slug) {
 }
 
 /** Vendor logo served by gravitre.app, the same mark the web app shows; initials if it can't load. */
-function gvBadge(slug, size = 18) {
+/** `onWhite` for a badge that stays white in dark mode. */
+function gvBadge(slug, size = 18, onWhite = false) {
   if (!String(slug || "").trim()) return null
   const p = gvProvider(slug)
   const box = { width: `${size}px`, height: `${size}px` }
   if (!p) return h("span", { class: "logo", style: box, title: gvAppName(slug) }, gvInitials(slug))
-  const dark = gvIsDark()
+  const dark = gvIsDark() && !onWhite
   const plate = !dark && p.lightPlate ? " plate-ink" : dark && p.darkPlate ? " plate-bone" : ""
   const img = h("img", { src: `${gvAppBase}${dark ? p.srcDark : p.src}`, alt: "", draggable: "false" })
   const wrap = h("span", { class: `vlogo${plate}`, style: box, title: p.name, role: "img", "aria-label": p.name }, img)

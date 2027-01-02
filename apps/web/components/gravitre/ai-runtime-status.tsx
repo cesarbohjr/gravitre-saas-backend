@@ -71,7 +71,7 @@ export function GravitreAIRuntimeStatus({
       data-gravitre-ai-runtime-state={state}
       data-fixture={fixture ? "true" : undefined}
       className={cn(
-        "flex min-w-0 items-center gap-2 border-b border-divide bg-[color:var(--g-surface-1)] px-3 py-1.5 text-xs",
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[14px] border border-[color:var(--gc-line,var(--g-border-default))] bg-[color:var(--gc-surface,var(--g-surface-1))] px-3.5 py-2.5 text-[13px]",
         className,
       )}
     >
@@ -84,7 +84,7 @@ export function GravitreAIRuntimeStatus({
         </span>
         {copy.label}
       </span>
-      <span className="min-w-0 truncate text-[color:var(--g-text-muted)]">{detail ?? copy.detail}</span>
+      <span className="min-w-0 flex-1 basis-40 text-[color:var(--gc-muted,var(--g-text-muted))]">{detail ?? copy.detail}</span>
       {fixture ? (
         <span className="ml-auto shrink-0 rounded-sm border border-dashed border-[color:var(--g-warning)] px-1 py-px font-mono text-xs text-[color:var(--g-warning)] font-medium">
           Fixture

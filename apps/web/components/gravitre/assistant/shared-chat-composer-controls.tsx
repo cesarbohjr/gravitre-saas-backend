@@ -4,14 +4,15 @@
  * SHARED_CHAT_COMPOSER_CONTROLS — sole chat composer chrome for `/ai` and agent chat.
  *
  * Layout (text view):
- *   [ waveform | textarea | Browse | ↑/■ ]   ← everything inside the input pill
+ *   [ textarea                              ]
+ *   [ attach | options | extras … voice | ↑/■ ]   ← one box, tools under the words
  *
  * Voice can run in two presentations:
  * - text view (composer + waveform)
  * - orb view (immersive voice-to-voice)
  * Both presentations are driven by the same live session state.
  *
- * Submit: green ArrowUp when ready; yellow Square (stop) while streaming,
+ * Submit: green ArrowUp when ready; dark Square (stop) while streaming,
  * listening, or TTS speaking — one button, no separate Stop row.
  */
 
@@ -83,6 +84,10 @@ export type SharedChatComposerControlsProps = {
   /** Live activity label from the chat status matrix (voice thinking). */
   activityLabel?: string | null
   className?: string
+  /** Files that go with the message. Shown above the words. */
+  attachments?: ReactNode
+  /** Left of the tools row: attach, and who answers and how. */
+  toolsStart?: ReactNode
   /** Right-side extras inside the pill, before submit (e.g. Browse files icon). */
   trailingExtras?: ReactNode
   /** @deprecated Prefer trailingExtras — leading slot removed with Text|Voice toggle. */
@@ -92,8 +97,6 @@ export type SharedChatComposerControlsProps = {
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   textareaRows?: number
   textareaClassName?: string
-  /** When false, omit the outer bordered shell (parent already wraps). Default true. */
-  bordered?: boolean
   /**
    * Full-duplex One Brain voice session. When provided, waveform mic control
    * drives live STT → session/turn instead of batch MediaRecorder STT.
@@ -143,12 +146,13 @@ export function SharedChatComposerControls({
   className,
   trailingExtras,
   leadingExtras,
-  placeholder = "Ask Gravitre",
+  placeholder = "Ask Gravitre anything",
   inputRef,
   onKeyDown,
   textareaRows = 1,
   textareaClassName,
-  bordered = true,
+  attachments,
+  toolsStart,
   duplex = null,
   voiceOrbVariant = "fullscreen",
   voiceOrbContainer = null,
@@ -229,6 +233,14 @@ export function SharedChatComposerControls({
   useEffect(() => {
     primeVoicePlaybackUnlock()
   }, [])
+
+  // The words also change without typing: a suggestion is staged, or the message was sent.
+  useEffect(() => {
+    const box = inputRef?.current
+    if (!box) return
+    box.style.height = "auto"
+    if (input) box.style.height = `${Math.min(box.scrollHeight, 160)}px`
+  }, [input, inputRef])
 
   const armVoice = () => {
     onModalityChange?.("voice")
@@ -339,11 +351,8 @@ export function SharedChatComposerControls({
             }
             aria-pressed={effectiveListening}
             className={cn(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40",
-              voiceEntitled
-                ? "hover:bg-muted/60"
-                : "cursor-not-allowed opacity-50",
+              "gc-tb gc-wave",
+              !voiceEntitled && "cursor-not-allowed opacity-60",
               disabled && "opacity-40",
             )}
           >
@@ -410,16 +419,8 @@ export function SharedChatComposerControls({
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          "flex min-h-[44px] items-end gap-1.5 rounded-[var(--np-radius-lg)] border bg-[color:var(--g-surface-1)] px-2 py-1.5 shadow-[var(--np-shadow)] pb-[max(0.375rem,env(safe-area-inset-bottom))]",
-          bordered
-            ? "border-divide focus-within:border-[color:var(--g-brand-border)]"
-            : "border-transparent",
-        )}
-      >
-        {waveformButton}
-
+      <div className="gc-cmp">
+        {attachments}
         <textarea
           aria-label="Message Gravitre"
           ref={inputRef}
@@ -435,54 +436,48 @@ export function SharedChatComposerControls({
           rows={textareaRows}
           disabled={disabled}
           placeholder={placeholder}
-          className={cn(
-            "max-h-[120px] min-h-[36px] w-full flex-1 resize-none bg-transparent px-1 py-1.5 text-sm outline-none placeholder:text-[color:var(--chat-surface-muted)] text-[color:var(--g-text-primary)]",
-            textareaClassName,
-          )}
+          className={textareaClassName}
           onInput={(event) => {
             const target = event.target as HTMLTextAreaElement
-            target.style.height = "36px"
-            target.style.height = `${Math.min(Math.max(target.scrollHeight, 36), 120)}px`
+            target.style.height = "auto"
+            target.style.height = `${Math.min(target.scrollHeight, 160)}px`
           }}
         />
-
-        {actions}
-
-        {showSubmit ? (
-          isBusy ? (
-            <Button
-              type="button"
-              size="icon"
-              className="mb-0.5 h-11 w-11 shrink-0 rounded-full bg-[color:var(--status-pending)] text-background hover:opacity-90"
-              aria-label="Stop"
-              onClick={() => {
-                if (isListening) toggleListening()
-                onStop?.()
-              }}
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </Button>
-          ) : (
-            <Button
-              type={onSubmit ? "button" : "submit"}
-              size="icon"
-              disabled={disabled || !canSubmit}
-              className={cn(
-                "mb-0.5 h-11 w-11 shrink-0 rounded-full",
-                canSubmit && !disabled
-                  ? "bg-[color:var(--g-brand)] text-brand-foreground hover:bg-[color:var(--g-brand-hover)]"
-                  : "disabled:opacity-40",
-              )}
-              aria-label="Send message"
-              onClick={() => {
-                void unlockVoicePlayback()
-                onSubmit?.()
-              }}
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-          )
-        ) : null}
+        <div className="gc-cmp-r">
+          {toolsStart}
+          <span className="flex-1" />
+          {actions}
+          {waveformButton}
+          {showSubmit ? (
+            isBusy ? (
+              <button
+                type="button"
+                className="gc-go"
+                data-kind="stop"
+                aria-label="Stop"
+                onClick={() => {
+                  if (isListening) toggleListening()
+                  onStop?.()
+                }}
+              >
+                <Square className="fill-current" aria-hidden />
+              </button>
+            ) : (
+              <button
+                type={onSubmit ? "button" : "submit"}
+                className="gc-go"
+                disabled={disabled || !canSubmit}
+                aria-label="Send message"
+                onClick={() => {
+                  void unlockVoicePlayback()
+                  onSubmit?.()
+                }}
+              >
+                <ArrowUp strokeWidth={2.4} aria-hidden />
+              </button>
+            )
+          ) : null}
+        </div>
       </div>
 
       {showVoiceOrb ? (

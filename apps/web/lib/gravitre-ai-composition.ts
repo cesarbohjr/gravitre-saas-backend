@@ -6,6 +6,8 @@
  *
  * Honesty rules:
  * - Work and Split need a real work artifact; without one only Conversation is offered.
+ * - The conversation already shows each approval and result, so it stays alone until someone
+ *   asks to see the work beside it.
  * - Work hides the transcript, and the transcript holds the approval card, so Work
  *   is unavailable while an approval is visible (Split is used instead).
  */
@@ -36,14 +38,14 @@ export function resolveWorkspaceComposition(args: {
     return { composition: "conversation", available: ["conversation"], reason: args.preferred && args.preferred !== "conversation" ? "no-work" : null }
   }
   if (args.approvalVisible) {
-    const composition = args.preferred === "conversation" ? "conversation" : "split"
+    const composition = args.preferred && args.preferred !== "conversation" ? "split" : "conversation"
     return {
       composition,
       available: ["conversation", "split"],
       reason: args.preferred === "work" ? "approval-visible" : null,
     }
   }
-  return { composition: args.preferred ?? "split", available: AI_WORKSPACE_COMPOSITIONS, reason: null }
+  return { composition: args.preferred ?? "conversation", available: AI_WORKSPACE_COMPOSITIONS, reason: null }
 }
 
 export function readCompositionPreference(
