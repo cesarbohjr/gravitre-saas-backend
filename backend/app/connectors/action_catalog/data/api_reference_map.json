@@ -2025,6 +2025,26 @@
       "base_url": "https://googleads.googleapis.com/v25",
       "vendor_validated": false
     },
+    "google_ads.campaigns.get_budget_split": {
+      "api_reference": "POST /v25/customers/{cid}/googleAds:search",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/google_ads.py:133",
+      "style": "rest",
+      "base_url": "https://googleads.googleapis.com/v25",
+      "vendor_validated": false
+    },
+    "google_ads.campaigns.update_budget_split": {
+      "api_reference": "POST /v25/customers/{cid}/campaignBudgets:mutate",
+      "provenance": "dedicated_multi",
+      "source": "backend/app/connectors/google_ads.py:464",
+      "style": "rest",
+      "base_url": "https://googleads.googleapis.com/v25",
+      "endpoints": [
+        "POST /v25/customers/{cid}/campaignBudgets:mutate",
+        "POST /v25/customers/{cid}/googleAds:search"
+      ],
+      "vendor_validated": false
+    },
     "google_ads.campaigns.list": {
       "api_reference": "POST /v25/customers/{cid}/googleAds:search",
       "provenance": "dedicated",

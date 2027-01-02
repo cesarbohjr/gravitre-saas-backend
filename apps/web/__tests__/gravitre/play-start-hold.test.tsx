@@ -91,3 +91,27 @@ describe("First governed Play start safeguard", () => {
     expect(button().disabled).toBe(false)
   })
 })
+
+describe("A Play that takes its values from the business briefing", () => {
+  const show = (briefingId: string | null) => act(async () => root.render(<PlayRunControl playKey="marketing_to_sales_move_budget" workspaceKey="k" installation={INSTALL} readiness={{ act_with_approval_ready: true }} scope={scope} setupBusy={false} canStart={() => true} briefingId={briefingId} />))
+
+  it("isn't started without one, and says where it starts", async () => {
+    await show(null)
+    expect(button().disabled).toBe(true)
+    expect(container.textContent).toContain("Start this from the business briefing that suggests it.")
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/intelligence/briefing")
+    await click(button())
+    expect(state.start).not.toHaveBeenCalled()
+  })
+
+  it("names only the briefing, and keeps on the page why it can't start now", async () => {
+    const { PlayRequestRejected } = await import("@/lib/play-run-handoff")
+    state.start.mockRejectedValue(new PlayRequestRejected("Its result can be counted from 30 January."))
+    await show("b-1")
+    expect(container.textContent).toContain("The amount and campaigns are those of your latest briefing.")
+    await click(button())
+    expect(state.start).toHaveBeenCalledWith("marketing_to_sales_move_budget", INSTALL.id, scope, "b-1")
+    expect(container.textContent).toContain("Its result can be counted from 30 January.")
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+})

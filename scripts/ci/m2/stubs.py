@@ -71,6 +71,7 @@ TICKETS: dict = {"gone": {}, "solved": {"501": ["Parcel arrived open", "Crimson 
 SINCE = datetime.now(timezone.utc).isoformat()
 # What a whole company's apps answer when everything is asked for: deals, opportunities, tickets. "down": the ones that don't answer.
 BUSINESS: dict = {"hubspot": [], "salesforce": [], "zendesk": [], "down": [], "slow": 0, "asked": []}
+ADS: dict = {"campaigns": {}, "days": [], "moved": []}  # Campaigns by number, with their daily budgets; what each spent per day; each change asked for.
 SOBJECT = "/salesforce/services/data/v59.0/sobjects/Opportunity"
 
 
@@ -96,6 +97,8 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
         spoken = live[1]
     if re.match(r"(Task:\s*)?write one sentence thanking", spoken, re.I) and not body.get("response_format"):  # Needs no evidence.
         return "Thank you for closing that ticket so quickly; it kept the whole team moving.", None
+    if "Explain the proposed budget move" in spoken and not body.get("response_format"):  # Needs no more than what came before it.
+        return "Brand gives part of its daily budget to Search. The total stays the same.", None
     if not tools:
         # Utility prompts: "I don't know the entity" and "I have no objection".
         if "entity_type=unknown" in spoken:
@@ -192,6 +195,21 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
     return None, None
 
 
+def matches(had: dict, groups: list) -> bool:
+    """HubSpot's search: any of the groups, all of a group's filters. Only where a deal came from and when it was made are looked at."""
+    when = lambda v: int(v) if str(v).isdigit() else int(datetime.fromisoformat(str(v)).timestamp() * 1000)  # noqa: E731
+
+    def one(f: dict) -> bool:
+        name, value = f["propertyName"], had.get(f["propertyName"])
+        if name.startswith("hs_analytics_source") and f["operator"] == "EQ":
+            return str(value).lower() == str(f["value"]).lower()
+        if name == "createdate" and f["operator"] in ("GTE", "LT") and value:
+            return (when(value) >= when(f["value"])) is (f["operator"] == "GTE")
+        return True
+
+    return not groups or any(all(one(f) for f in g["filters"]) for g in groups)
+
+
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         return
@@ -215,6 +233,8 @@ class Model(BaseHTTPRequestHandler):
                                     "model": MODEL, "apps": APPS, "pace": PACE})
         if url.path == "/_m2/business":
             return self.reply(200, BUSINESS)
+        if url.path == "/google_ads/_state":
+            return self.reply(200, ADS)
         if url.path == "/salesforce/services/data/v59.0/query":
             return self.business("salesforce", {"done": True, "totalSize": len(BUSINESS["salesforce"]), "records": BUSINESS["salesforce"]})
         if url.path == "/zendesk/api/v2/tickets.json":
@@ -281,6 +301,22 @@ class Model(BaseHTTPRequestHandler):
         time.sleep(BUSINESS["slow"])
         return self.reply(503, {}) if app in BUSINESS["down"] else self.reply(200, answer)
 
+    def google_ads(self, body: dict) -> None:
+        if self.path.endswith("/campaignBudgets:mutate"):  # All of it or none, as Google does.
+            ADS["moved"].append(body["operations"])
+            for one in body["operations"]:
+                ADS["campaigns"][one["update"]["resourceName"].rsplit("/", 1)[1]]["budget"] = int(one["update"]["amountMicros"])
+            return self.reply(200, {"results": [{"resourceName": one["update"]["resourceName"]} for one in body["operations"]]})
+        if asked := re.search(r"campaign\.id = (\d+)$", body["query"]):
+            one = ADS["campaigns"].get(asked[1])
+            return self.reply(200, {"results": one and [{"campaign": {"id": asked[1], "name": one["name"], "status": "ENABLED"}, "campaignBudget": {
+                "resourceName": f"customers/1234567890/campaignBudgets/{asked[1]}", "amountMicros": str(one["budget"]), "explicitlyShared": False}}] or []})
+        first, last = re.search(r"BETWEEN '([\d-]+)' AND '([\d-]+)'", body["query"]).groups()
+        return self.reply(200, {"results": [
+            {"campaign": {"id": n, "name": ADS["campaigns"][n]["name"]}, "segments": {"date": day}, "customer": {"currencyCode": "USD"},
+             "metrics": {"costMicros": str(cost * 1_000_000), "clicks": str(clicks), "conversions": conversions}}
+            for day, n, cost, clicks, conversions in sorted(ADS["days"], reverse=True) if first <= day <= last]})
+
     def do_PATCH(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if other := re.fullmatch(r"/hubspot/crm/v3/objects/deals/(8\d)", urlparse(self.path).path):
@@ -313,6 +349,11 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/google_ads/_state":
+            ADS.update(body)
+            return self.reply(200, {})
+        if self.path.startswith("/google_ads/"):
+            return self.google_ads(body)
         if self.path == "/hubspot/_deals":  # Deals 81 to 89, for the steps that go through a list.
             CRM["deals"].update(body)
             return self.reply(200, {})
@@ -347,7 +388,8 @@ class Model(BaseHTTPRequestHandler):
             BUSINESS.update(body, asked=[])
             return self.reply(200, {})
         if self.path == "/hubspot/crm/v3/objects/deals/search" and (BUSINESS["hubspot"] or BUSINESS["down"]):
-            return self.business("hubspot", {"total": len(BUSINESS["hubspot"]), "results": BUSINESS["hubspot"]})
+            found = [d for d in BUSINESS["hubspot"] if matches(d["properties"], body.get("filterGroups") or [])]
+            return self.business("hubspot", {"total": len(found), "results": found[:int(body.get("limit") or 100)]})
         if re.fullmatch(r"/hubspot/crm/v3/objects/\w+/search", self.path):
             found = [n for n in CRM["notes"] if not n.get("archived")] if "/notes/" in self.path else []
             return self.reply(200, {"total": len(found), "results": found})

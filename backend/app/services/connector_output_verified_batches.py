@@ -232,11 +232,13 @@ VERIFIED_OUTPUT_BATCH_08: frozenset[str] = frozenset(
 VERIFIED_OUTPUT_BATCH_09: frozenset[str] = frozenset(
     {
         "google_ads.campaigns.update_budget",
+        "google_ads.campaigns.update_budget_split",
         "google_ads.campaigns.pause",
         "google_ads.campaigns.resume",
         "google_ads.structure.create",
         # Runtime stamps googleads.* (STA-337 dual-name normalize).
         "googleads.campaigns.update_budget",
+        "googleads.campaigns.update_budget_split",
         "googleads.campaigns.pause",
         "googleads.campaigns.resume",
         "googleads.structure.create",

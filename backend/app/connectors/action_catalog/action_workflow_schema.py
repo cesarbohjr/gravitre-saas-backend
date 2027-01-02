@@ -156,6 +156,17 @@ GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SCHEMA = ActionWorkflowSchema(
     ),
 )
 
+GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SPLIT_SCHEMA = ActionWorkflowSchema(
+    intent_label="Move budget between two Google Ads campaigns",
+    required_fields=(
+        WorkflowFieldSpec("campaign to take from", ("from_campaign_id",), sensitive=True),
+        WorkflowFieldSpec("campaign to give to", ("to_campaign_id",), sensitive=True),
+        WorkflowFieldSpec("daily amount", ("daily_amount",)),
+        WorkflowFieldSpec("budget of the first now", ("from_budget_micros",)),
+        WorkflowFieldSpec("budget of the second now", ("to_budget_micros",)),
+    ),
+)
+
 GOOGLE_ADS_CAMPAIGNS_PAUSE_SCHEMA = ActionWorkflowSchema(
     intent_label="Pause Google Ads campaign",
     required_fields=(

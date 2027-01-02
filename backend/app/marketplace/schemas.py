@@ -272,6 +272,7 @@ class VerificationRecipeConfig(BaseModel):
     record_type: str = Field(min_length=1, max_length=80)
     match_actions: list[str] = Field(min_length=1)
     read_action: str = Field(min_length=1, max_length=160)
+    # Empty when the read takes no id, only ``read_params``.
     record_id_param: str = Field(default="id", max_length=80)
     # Where the written record's id appears in a matching action's output or
     # parameters (first non-empty wins).
@@ -283,6 +284,11 @@ class VerificationRecipeConfig(BaseModel):
     # exposes it to contributions as ``baseline.*`` (``current.*`` is the
     # post-action read). Without it baseline expressions read ``current.*``.
     baseline_read: bool = False
+    # When the write went to another app than ``source_system``: read through the connection this same
+    # run read ``source_system`` with before its write. A run that made no such read can't be measured.
+    read_as_evidence: bool = False
+    # More ``{name}`` tokens for read_params, kept from the write's own output when it was made.
+    record_tokens: dict[str, str] = Field(default_factory=dict)
     verification_method: str = Field(min_length=1, max_length=160)
     measure_after_hours: float = Field(default=0, ge=0)
     measure_window_days: float = Field(default=30, gt=0)

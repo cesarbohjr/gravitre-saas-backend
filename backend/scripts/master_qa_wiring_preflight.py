@@ -49,7 +49,7 @@ EDGE_PROBES = (
     ("DEC-012", "backend/app/services/live_classical_handoff.py",
      '_armed_queue.set(None)', "direct handoff clears stale prior queue"),
     ("DEC-012", "backend/app/routers/plays.py",
-     'execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None else execute_workflow', "Play delegates to canonical scope-aware workflow execution"),
+     'execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None or from_briefing else execute_workflow', "Play delegates to canonical scope-aware workflow execution"),
     ("DEC-012", "backend/app/routers/goals.py",
      'result = await _run_play(', "business objective dispatch delegates to canonical scoped Play route"),
     ("ECO-013", "backend/app/routers/goals.py",

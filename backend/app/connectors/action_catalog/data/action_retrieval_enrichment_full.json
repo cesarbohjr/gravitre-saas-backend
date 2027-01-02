@@ -4511,6 +4511,38 @@
         "get"
       ]
     },
+    "google_ads.campaigns.get_budget_split": {
+      "examples": [
+        "what would moving ad budget between two campaigns change",
+        "check two Google Ads campaign budgets before moving money between them",
+        "Can campaign A give 20 a day to campaign B?",
+        "See what moving budget between two Google Ads campaigns would change in Google Ads",
+        "preview a budget shift between Google Ads campaigns"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "google_ads",
+        "campaigns",
+        "get-budget-split"
+      ]
+    },
+    "google_ads.campaigns.update_budget_split": {
+      "examples": [
+        "move budget from one Google Ads campaign to another",
+        "shift 20 a day from the brand campaign to the search campaign",
+        "Can you reallocate ad budget between two campaigns?",
+        "Move daily budget from one campaign to another in Google Ads",
+        "rebalance two campaign budgets and keep the total the same"
+      ],
+      "tags": [
+        "write",
+        "mutate",
+        "google_ads",
+        "campaigns",
+        "update-budget-split"
+      ]
+    },
     "google_ads.campaigns.list": {
       "examples": [
         "List all my Google Ads campaigns.",

@@ -10,6 +10,7 @@ from app.connectors.action_catalog.action_workflow_schema import (
     GOOGLE_ADS_CAMPAIGNS_PAUSE_SCHEMA,
     GOOGLE_ADS_CAMPAIGNS_RESUME_SCHEMA,
     GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SCHEMA,
+    GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SPLIT_SCHEMA,
     GOOGLE_ADS_STRUCTURE_CREATE_SCHEMA,
     HUBSPOT_ASSOCIATIONS_CREATE_SCHEMA,
     HUBSPOT_CAMPAIGNS_UPDATE_SCHEMA,
@@ -366,6 +367,7 @@ VENDOR_DEFINITIONS: tuple = (
         v1=(
             action("google_ads", "campaigns.list", "List Google Ads campaigns", tier="v1", kind="read", scope_suffix="read", idempotent=True),
             action("google_ads", "campaigns.get", "Get Google Ads campaign", tier="v1", kind="read", scope_suffix="read", idempotent=True),
+            action("google_ads", "campaigns.get_budget_split", "See what moving budget between two Google Ads campaigns would change", tier="v1", kind="read", scope_suffix="read", idempotent=True),
             action("google_ads", "ad_groups.list", "List Google Ads ad groups", tier="v1", kind="read", scope_suffix="read", idempotent=True),
             action("google_ads", "reports.performance", "Google Ads performance report", tier="v1", kind="read", scope_suffix="read", idempotent=True),
             action("google_ads", "keywords.list", "List Google Ads keywords", tier="v1", kind="read", scope_suffix="read", idempotent=True),
@@ -381,6 +383,17 @@ VENDOR_DEFINITIONS: tuple = (
                 destructive=True,
                 requires_approval=True,
                 workflow_schema=GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SCHEMA,
+            ),
+            action(
+                "google_ads",
+                "campaigns.update_budget_split",
+                "Move daily budget from one campaign to another",
+                tier="v2",
+                kind="write",
+                scope_suffix="write",
+                destructive=True,
+                requires_approval=True,
+                workflow_schema=GOOGLE_ADS_CAMPAIGNS_UPDATE_BUDGET_SPLIT_SCHEMA,
             ),
             action(
                 "google_ads",

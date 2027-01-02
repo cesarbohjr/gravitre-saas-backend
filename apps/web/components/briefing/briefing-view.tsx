@@ -108,6 +108,13 @@ const GoalButton = ({ story, actions, small, ghost }: { story: Story; actions: B
     </button>
   ) : null
 
+/** Opens the page where a person asks for it. Nothing changes until it's approved there. */
+const StartButton = ({ story, actions, ghost }: { story: Story; actions: BriefingActions; ghost?: boolean }) =>
+  story.start && "path" in story.start ? (
+    <button type="button" className={`bz-b${ghost ? " bz-ghost" : ""}`} onClick={() => story.start && "path" in story.start && actions.open(story.start.path)}>{story.start.label}</button>
+  ) : null
+const waiting = (story: Story) => (story.start && "waiting" in story.start ? story.start.waiting : null)
+
 function StorySheet({ story, actions, logo, onClose }: { story: Story; actions: BriefingActions; logo: Props["logo"]; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
@@ -128,6 +135,7 @@ function StorySheet({ story, actions, logo, onClose }: { story: Story; actions: 
         <Basis of={story} />
         <h3>Why it may matter</h3>
         <p>{story.why}</p>
+        {waiting(story) ? <p>{waiting(story)}</p> : null}
         {story.reason ? <><h3>Why it’s placed here</h3><p>{story.reason}</p></> : null}
         {story.records.length ? (
           <div className="bz-recs">
@@ -143,7 +151,7 @@ function StorySheet({ story, actions, logo, onClose }: { story: Story; actions: 
           </>
         ) : null}
       </div>
-      {story.goal ? <div className="bz-d-foot"><GoalButton story={story} actions={actions} /></div> : null}
+      {story.goal ? <div className="bz-d-foot"><StartButton story={story} actions={actions} /><GoalButton story={story} actions={actions} /></div> : null}
     </dialog>
   )
 }
@@ -236,8 +244,10 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
         {s.chart ? <Chart chart={s.chart} tone={s.tone} dark /> : <p className="bz-point">{s.detail}</p>}
         <Basis of={s} />
         <p className="bz-point">{s.why}</p>
+        {waiting(s) ? <p className="bz-point">{waiting(s)}</p> : null}
         <div className="bz-btns">
           <button type="button" className="bz-b bz-go" onClick={() => setOpenId(s.id)}>{s.records.length ? `See the ${s.recordsLabel}` : "See the figures"}</button>
+          <StartButton story={s} actions={actions} ghost />
           <GoalButton story={s} actions={actions} ghost />
           {s.reason ? <button type="button" className="bz-why" aria-expanded={why} aria-controls={`${id}-w`} onClick={() => setWhy(!why)}>Why is this first?</button> : null}
         </div>

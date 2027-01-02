@@ -195,6 +195,10 @@ if os.environ.get("M2_HUBSPOT"):  # events.py: a stand-in account. Its sign-in i
 
     confluence.confluence_api_base_url = lambda *, cloud_id: os.environ["M2_HUBSPOT"].replace("/hubspot", f"/confluence/{cloud_id}/wiki/api/v2")
 
+    from app.connectors import google_ads
+
+    google_ads.GOOGLE_ADS_API_BASE = os.environ["M2_HUBSPOT"].replace("/hubspot", "/google_ads")
+
     import types
 
     import httpx

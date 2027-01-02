@@ -57,6 +57,8 @@ _PRE_TOKEN_STUBS: dict[str, dict] = {"app.services.odoo_tools": {"authenticate":
 _ODOO_PAYLOAD = {"payload": {"partner_id": 1, "product_id": 1, "name": "Harness"}}
 MINIMAL_PARAMS: dict[str, dict] = {
     "email.batch.send": {"messages": [{"to": "lead@example.test", "subject": "s", "body": "b"}]},
+    "googleads.campaigns.update_budget_split": {"from_campaign_id": "1", "to_campaign_id": "2", "daily_amount": 5,
+                                                "from_budget_micros": 50_000_000, "to_budget_micros": 50_000_000},
     "odoo.batch.partners": {"partners": [{"name": "Harness"}]},
     "odoo.crm.leads.convert": {"lead_id": 1},
     "odoo.invoices.create": _ODOO_PAYLOAD,

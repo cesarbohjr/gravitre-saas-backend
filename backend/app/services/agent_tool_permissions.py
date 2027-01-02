@@ -139,6 +139,8 @@ _BUILTIN_ACTION_SCOPES: dict[str, list[str]] = {
     "googleads.reports.performance": ["googleads:read", "google_ads:*", "googleads:*"],
     "googleads.keywords.list": ["googleads:read", "google_ads:*", "googleads:*"],
     "googleads.campaigns.update_budget": ["googleads:write", "google_ads:*", "googleads:*"],
+    "googleads.campaigns.get_budget_split": ["googleads:read", "google_ads:*", "googleads:*"],
+    "googleads.campaigns.update_budget_split": ["googleads:write", "google_ads:*", "googleads:*"],
     "googleads.campaigns.pause": ["googleads:write", "google_ads:*", "googleads:*"],
     "googleads.campaigns.resume": ["googleads:write", "google_ads:*", "googleads:*"],
     "googleads.accounts.list": ["googleads:read", "google_ads:*", "googleads:*"],

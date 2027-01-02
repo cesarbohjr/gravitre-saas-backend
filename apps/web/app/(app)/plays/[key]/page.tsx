@@ -3,7 +3,7 @@
 import { WorkspaceGate } from "@/components/gravitre/workspace-gate"
 import Link from "next/link"
 import { useRef, useState } from "react"
-import { useParams } from "next/navigation"
+import { useParams, useSearchParams } from "next/navigation"
 import useSWR from "swr"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { HeroPill, PageHero } from "@/components/gravitre/page-hero"
@@ -125,6 +125,7 @@ export default function PlayDetailPage() {
 
 function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identity: ApprovalWorkspaceIdentity }) {
   const { scope } = useActiveWorkspaceScope(identity)
+  const briefingId = useSearchParams().get("briefing")
   const setupBusy = useRef(false)
   const [savingSetup, setSavingSetup] = useState(false)
   const onSavingChange = (saving: boolean) => {
@@ -218,7 +219,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
                 <div className="min-w-0 space-y-5">
                   {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
                   {scope && installation.data && !installation.error
-                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
+                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} briefingId={briefingId} />
                     : null}
                   <PlayResults playKey={data.play.key} rows={outcomes} unavailable={Boolean(outcomesError)} loading={!outcomesData && !outcomesError} />
                 </div>

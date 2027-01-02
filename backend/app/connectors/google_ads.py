@@ -14,6 +14,7 @@ import httpx
 GOOGLE_ADS_API_VERSION = "v25"
 GOOGLE_ADS_API_BASE = f"https://googleads.googleapis.com/{GOOGLE_ADS_API_VERSION}"
 TIMEOUT_SEC = 45.0
+MIN_BUDGET_MICROS = 10_000
 
 _CUSTOMER_ID_RE = re.compile(r"^\d{6,12}$")
 _RESOURCE_ID_RE = re.compile(r"^\d+$")
@@ -206,7 +207,7 @@ def get_campaign(
     query = (
         "SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, "
         "campaign.start_date, campaign.end_date, "
-        "campaign_budget.amount_micros, campaign_budget.resource_name "
+        "campaign_budget.amount_micros, campaign_budget.resource_name, campaign_budget.explicitly_shared "
         "FROM campaign "
         f"WHERE campaign.id = {camp_id}"
     )
@@ -231,6 +232,7 @@ def get_campaign(
         "end_date": campaign.get("endDate"),
         "budget_amount_micros": budget.get("amountMicros"),
         "budget_resource_name": budget.get("resourceName"),
+        "budget_shared": budget.get("explicitlyShared") is True,
         "resource_name": campaign.get("resourceName"),
         "result_url": campaign_ui_url(customer_id=customer_id, campaign_id=camp_id),
     }
@@ -513,6 +515,104 @@ def update_campaign_budget(
         "result_url": detail.get("result_url"),
         "mutate": mutate,
     }
+
+
+def _budget_pair(access_token: str, customer_id: str, from_campaign_id: str, to_campaign_id: str, amount: int, **how: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Two campaigns whose daily budgets can take a move of ``amount`` micros between them, as they are now."""
+    if str(from_campaign_id).strip() == str(to_campaign_id).strip():
+        raise GoogleAdsAPIError("The two campaigns must be different")
+    if amount < MIN_BUDGET_MICROS:
+        raise GoogleAdsAPIError("The amount must be at least 0.01 in account currency")
+    giver, taker = (get_campaign(access_token, customer_id, one, **how) for one in (from_campaign_id, to_campaign_id))
+    for one in (giver, taker):
+        if not one["budget_resource_name"] or one["budget_amount_micros"] is None:
+            raise GoogleAdsAPIError(f"{one['name']} has no daily budget of its own")
+        if one["budget_shared"] or giver["budget_resource_name"] == taker["budget_resource_name"]:
+            raise GoogleAdsAPIError(f"{one['name']} shares its budget with other campaigns, so changing it would change theirs")
+    return giver, taker
+
+
+def _can_use_more(taker: dict[str, Any]) -> None:
+    if taker["status"] != "ENABLED":
+        raise GoogleAdsAPIError(f"{taker['name']} isn't running, so it can't use more budget")
+
+
+def _leaves_something(budget: int, amount: int) -> None:
+    if budget - amount < MIN_BUDGET_MICROS:
+        raise GoogleAdsAPIError("That is the campaign's whole daily budget. Pause it instead")
+
+
+def read_budget_split(access_token: str, customer_id: str, *, from_campaign_id: str, to_campaign_id: str, amount_micros: int, **how: Any) -> dict[str, Any]:
+    """What a budget move would change, from the two campaigns as they are now. Nothing is changed."""
+    giver, taker = _budget_pair(access_token, customer_id, from_campaign_id, to_campaign_id, amount_micros, **how)
+    had_from, had_to = int(giver["budget_amount_micros"]), int(taker["budget_amount_micros"])
+    _leaves_something(had_from, amount_micros)
+    _can_use_more(taker)
+    return {
+        "from_campaign_id": giver["id"],
+        "from_campaign_name": giver["name"],
+        "to_campaign_id": taker["id"],
+        "to_campaign_name": taker["name"],
+        "daily_amount": amount_micros / 1_000_000,
+        "from_budget_micros": had_from,
+        "to_budget_micros": had_to,
+        "summary": (f"Move {amount_micros / 1_000_000:,.2f} a day from {giver['name']} (now {had_from / 1_000_000:,.2f}) "
+                    f"to {taker['name']} (now {had_to / 1_000_000:,.2f}). The total stays the same."),
+    }
+
+
+def budget_move_id(from_campaign_id: Any, to_campaign_id: Any, from_budget_micros: Any, to_budget_micros: Any, amount_micros: Any) -> str:
+    """One budget move, told from every other by what it was approved against."""
+    return f"{from_campaign_id}:{to_campaign_id}:{from_budget_micros}:{to_budget_micros}:{amount_micros}"
+
+
+def move_campaign_budget(
+    access_token: str,
+    customer_id: str,
+    *,
+    from_campaign_id: str,
+    to_campaign_id: str,
+    amount_micros: int,
+    from_budget_micros: int,
+    to_budget_micros: int,
+    **how: Any,
+) -> dict[str, Any]:
+    """Part of one campaign's daily budget to another, in one request: both change or neither does, and the total stays.
+
+    ``from_budget_micros`` and ``to_budget_micros`` are what was approved against. Asked again after it was done, it
+    finds it done; with any other budgets than those, nothing is changed.
+    """
+    amount, had_from, had_to = int(amount_micros), int(from_budget_micros), int(to_budget_micros)
+    _leaves_something(had_from, amount)
+    giver, taker = _budget_pair(access_token, customer_id, from_campaign_id, to_campaign_id, amount, **how)
+    done = {
+        "entity_id": budget_move_id(giver["id"], taker["id"], had_from, had_to, amount),
+        "from_campaign_id": giver["id"],
+        "to_campaign_id": taker["id"],
+        "amount_micros": amount,
+        "from_budget_micros": had_from - amount,
+        "to_budget_micros": had_to + amount,
+        # By these names a CRM knows the campaigns later, whatever they are called by then.
+        "measured_by": {"from_campaign": giver["name"], "to_campaign": taker["name"], "from_campaign_id": giver["id"], "to_campaign_id": taker["id"]},
+        "result_url": taker["result_url"],
+        "summary": f"Moved {amount / 1_000_000:,.2f} a day from {giver['name']} to {taker['name']}. The total stays the same.",
+    }
+    now = (int(giver["budget_amount_micros"]), int(taker["budget_amount_micros"]))
+    if now == (had_from - amount, had_to + amount):
+        return {**done, "already_existed": True}
+    if now != (had_from, had_to):
+        raise GoogleAdsAPIError("These budgets have changed since this was prepared, so nothing was moved")
+    _can_use_more(taker)
+    mutate = _mutate_campaign_budgets(
+        access_token,
+        customer_id,
+        [
+            {"updateMask": "amountMicros", "update": {"resourceName": one["budget_resource_name"], "amountMicros": str(new)}}
+            for one, new in ((giver, had_from - amount), (taker, had_to + amount))
+        ],
+        **how,
+    )
+    return {**done, "already_existed": False, "mutate": mutate}
 
 
 def set_campaign_status(

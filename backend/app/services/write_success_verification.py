@@ -177,6 +177,8 @@ def success_verification_catalog() -> dict[str, dict[str, Any]]:
 
 def resolve_success_verification(action: str) -> SuccessVerification:
     key = str(action or "").strip().lower()
+    if key == "googleads.campaigns.update_budget_split":  # Run by this name, listed by the other.
+        key = "google_ads.campaigns.update_budget_split"
     from app.connectors.sdk.registry import get_public_partner_action
 
     if get_public_partner_action(key) is not None:

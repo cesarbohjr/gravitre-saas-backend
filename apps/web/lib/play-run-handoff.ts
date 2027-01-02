@@ -1,6 +1,9 @@
 import { apiFetch } from "@/lib/fetcher"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
+/** Plays whose values come from the business briefing that suggested them, so they start only from there. */
+export const startsFromBriefing = (playKey: string): boolean => playKey === "marketing_to_sales_move_budget"
+
 export type PlayOperatingMode = "OBSERVE" | "RECOMMEND" | "ACT WITH APPROVAL" | "ACT WITHIN POLICY"
 export type PlayInstallation = { id: string; goalId?: string | null; operatingMode: PlayOperatingMode; status: string }
 export type PlayInstallationResponse = { installation: PlayInstallation | null }
@@ -90,6 +93,6 @@ export async function savePlaySetup(
   return saved
 }
 
-export async function startPlayWithApproval(playKey: string, installationId: string, scope: RequestWorkspaceScope) {
-  return parsePlayRunHandoff(await playMutation(playDetailEndpoint(playKey, "runs"), "POST", { installationId }, scope))
+export async function startPlayWithApproval(playKey: string, installationId: string, scope: RequestWorkspaceScope, briefingId: string | null = null) {
+  return parsePlayRunHandoff(await playMutation(playDetailEndpoint(playKey, "runs"), "POST", { installationId, ...(briefingId ? { briefingId } : {}) }, scope))
 }

@@ -212,7 +212,9 @@ class Stack:
                **({"ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("launch", "servers") else {}),
                **({"CONNECTOR_SECRETS_ENCRYPTION_KEY": SOURCE_KEY} if sys.argv[1] in ("events", "rollback-staging") else {}),  # So a webhook can have its secret.
                **({"M2_HUBSPOT": f"{STUB}/hubspot", "HUBSPOT_CLIENT_ID": "synthetic", "HUBSPOT_CLIENT_SECRET": "synthetic", "WEB_RESEARCH_PROVIDER": "tavily", "TAVILY_API_KEY": "synthetic",
-                   "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic", "CONFLUENCE_CLIENT_ID": "synthetic", "CONFLUENCE_CLIENT_SECRET": "synthetic",
+                   "SALESFORCE_CLIENT_ID": "synthetic", "SALESFORCE_CLIENT_SECRET": "synthetic", "GOOGLE_ADS_DEVELOPER_TOKEN": "synthetic", "GOOGLE_OAUTH_CLIENT_ID": "synthetic", "GOOGLE_OAUTH_CLIENT_SECRET": "synthetic",
+                   "OUTCOME_LEARNING_HANDLER_ENABLED": "true",  # Off by default. Each workspace must also agree, so here only the one that does learns.
+                   "CONFLUENCE_CLIENT_ID": "synthetic", "CONFLUENCE_CLIENT_SECRET": "synthetic",
                    # Off and on trial by default. On here only, to see a deletion in the app reach search.
                    "SOURCE_DELETION_PROPAGATION_ENABLED": "true", "SOURCE_PURGE_DRY_RUN": "false",
                    "INTELLIGENCE_OVERVIEW_SWEEP_WORKER_ENABLED": "1"} if sys.argv[1] == "events" else {}),

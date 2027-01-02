@@ -59,12 +59,16 @@ export type BusinessRecommendation = {
   why_this_place: string
   why_it_matters: string
   finding_id: string
-  goal: { text: string; metric: string; baseline: number; target: number; unit: string; days: number; needs: string[] } | null
+  goal: { text: string; metric: string; baseline: number; target: number; unit: string; days: number; needs: string[]; play?: string } | null
+  /** How what the goal suggests can be asked for: the Play that does it, or why not now. Absent when this workspace has no such Play. */
+  start?: { play?: string; listing?: string; waiting?: string }
 }
 export type BriefingAreaState = "checked" | "partly" | "couldnt_check" | "not_connected"
 export type BriefingApp = { connector?: string | string[] | null; sign_in?: boolean; app: string; label: string; state: string; records: number | null; reason: string | null; counted?: string | null }
 /** What "Analyze my business" found in the apps' own records. Owners and admins only. */
 export type BusinessBriefing = {
+  /** The saved analysis this is, as the address of anything started from it. */
+  sweep_id?: string
   generated_at: string
   complete: boolean
   summary: string[]
@@ -114,6 +118,8 @@ export type Story = {
   order: string
   reason: string | null
   goal: BusinessRecommendation["goal"]
+  /** The page that asks for approval of what this suggests, or why it isn't offered now. */
+  start: { path: string; label: string } | { waiting: string } | null
   area: string
 }
 export type AreaTile = { area: string; label: string; apps: string; tone: Tone; status: string; connected: boolean; /** What it opens: the first thing found there, or what wasn't read. */ story: string | null; gap: boolean }
@@ -218,6 +224,12 @@ function line(f: BusinessFinding): string {
   return c.change ? `${show(a.value)}, ${a.value >= b.value ? "up" : "down"} from ${show(b.value)}` : `${a.label} ${show(a.value)}, ${b.label} ${show(b.value)}`
 }
 
+function startOf(start: BusinessRecommendation["start"], sweep: string | undefined): Story["start"] {
+  if (start?.waiting) return { waiting: start.waiting }
+  if (start?.play && sweep) return { path: `/plays/${encodeURIComponent(start.play)}?briefing=${encodeURIComponent(sweep)}`, label: "Ask to move budget" }
+  return start?.listing ? { path: `/marketplace/assets/${encodeURIComponent(start.listing)}`, label: "Set up budget moves" } : null
+}
+
 function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story {
   const advice = briefing.recommendations.find((r) => r.finding_id === f.id)
   const metrics = f.metrics.flatMap((id) => briefing.metrics.find((m) => m.id === id) ?? [])
@@ -241,6 +253,7 @@ function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story
     order: f.records_order ?? "The records",
     reason: advice?.why_this_place ?? null,
     goal: advice?.goal ?? null,
+    start: startOf(advice?.start, briefing.sweep_id),
     area: advice?.area ?? f.areas[0] ?? "",
   }
 }

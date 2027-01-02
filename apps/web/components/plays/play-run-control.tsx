@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { toast } from "@/components/agents/overlays/toast"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { PlayRequestRejected, startPlayWithApproval, type PlayInstallation } from "@/lib/play-run-handoff"
+import { PlayRequestRejected, startPlayWithApproval, startsFromBriefing, type PlayInstallation } from "@/lib/play-run-handoff"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { SupportReference } from "@/components/gravitre/support-reference"
 import { plainLabel } from "@/lib/display-names"
@@ -13,7 +13,7 @@ import { clearPlayStartHold, PLAY_START_SAFEGUARD_NOT_SAVED, readPlayStartHold, 
 
 type Readiness = { act_with_approval_ready?: boolean; act_within_policy_ready?: boolean }
 
-export function PlayRunControl({ playKey, workspaceKey, installation, readiness, scope, setupBusy, canStart }: { playKey: string; workspaceKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean }) {
+export function PlayRunControl({ playKey, workspaceKey, installation, readiness, scope, setupBusy, canStart, briefingId = null }: { playKey: string; workspaceKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean; briefingId?: string | null }) {
   const [running, setRunning] = useState(false)
   const [lastRun, setLastRun] = useState<Awaited<ReturnType<typeof startPlayWithApproval>>>(null)
   const runLock = useRef(false)
@@ -30,8 +30,9 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
     return () => window.removeEventListener("storage", onStorage)
   }, [workspaceKey, playKey, installationId])
   useEffect(() => { if (notStarted) notStartedRef.current?.focus() }, [notStarted])
+  const noBriefing = startsFromBriefing(playKey) && !briefingId
   const canActWithApproval = installation?.operatingMode === "ACT WITH APPROVAL" && Boolean(readiness.act_with_approval_ready)
-  const canRun = Boolean(!setupBusy && installation?.id && installation.status === "ready" && canActWithApproval)
+  const canRun = Boolean(!setupBusy && installation?.id && installation.status === "ready" && canActWithApproval && !noBriefing)
   const disabledReason = setupBusy ? "Wait for setup to finish saving." : !installation?.id
     ? "Save setup before running this play."
     : installation.status !== "ready"
@@ -40,7 +41,9 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
         ? "Something this play needs isn't ready. Check setup above."
         : installation.operatingMode !== "ACT WITH APPROVAL"
           ? "Choose Act with approval and save setup before running."
-          : ""
+          : noBriefing
+            ? "Start this from the business briefing that suggests it."
+            : ""
 
   async function runPlay() {
     if (!installation || !canRun || !canStart() || unconfirmed || runLock.current || !scope.isCurrent?.()) return
@@ -53,7 +56,7 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
     try {
       setRunning(true)
       setLastRun(null)
-      const result = await startPlayWithApproval(playKey, installation.id, scope)
+      const result = await startPlayWithApproval(playKey, installation.id, scope, briefingId)
       if (!scope.isCurrent?.()) return
       if (!result) {
         // An acknowledged but unrecognizable receipt may still have started a run.
@@ -69,7 +72,8 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
       if (error instanceof PlayRequestRejected) {
         // Core refused the start outright, so no run was created.
         clearPlayStartHold(workspaceKey, playKey, installation.id)
-        toast.error(error.message)
+        if (briefingId) setNotStarted(error.message) // Why not now, and until when: it stays to be read.
+        else toast.error(error.message)
       } else setUnconfirmed(true)
     } finally {
       runLock.current = false
@@ -96,13 +100,13 @@ export function PlayRunControl({ playKey, workspaceKey, installation, readiness,
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[15px] font-semibold"><ShieldCheck className="size-4 text-[color:var(--g-emerald)]" />Run with approval</div>
-          <p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">Starts this play&apos;s workflows. Changes in your apps wait in Approvals until a person approves them.</p>
+          <p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">Starts this play&apos;s workflows. Changes in your apps wait in Approvals until a person approves them.{startsFromBriefing(playKey) && briefingId ? " The amount and campaigns are those of your latest briefing." : ""}</p>
         </div>
         <Button onClick={runPlay} disabled={!canRun || running || unconfirmed} aria-describedby={!canRun ? "play-run-disabled-reason" : undefined}>
           <Play className="size-4" />{running ? "Starting…" : "Run play"}
         </Button>
       </div>
-      {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}</p> : null}
+      {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}{canActWithApproval && noBriefing ? <> <Link className="underline" href="/intelligence/briefing">Open the briefing</Link></> : null}</p> : null}
       {notStarted ? <p ref={notStartedRef} tabIndex={-1} role="status" className="mt-3 text-xs text-foreground outline-none">{notStarted}</p> : null}
       {unconfirmed ? <div role="alert" className="mt-3 space-y-2 text-xs text-muted-foreground">
         <p>The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.</p>

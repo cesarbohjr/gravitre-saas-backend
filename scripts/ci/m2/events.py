@@ -16,7 +16,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import __main__ as j
 import httpx
@@ -227,6 +227,7 @@ def events(stack) -> None:
     limited_there(case, result, stack.env)
     departments(case, result, stack.env)
     briefing(case, result)
+    moved_budget(result, stack.env)
     who_did_what(case, result)
 
 
@@ -1234,3 +1235,166 @@ def refreshed(case: dict, result: dict, env: dict) -> None:
     j.check("a_page_that_could_not_be_indexed_during_an_outage_is_indexed_after_it", seen["outage"] == [["completed"], False, [{"status": "running", "tries": 1}]]
             and seen["after_outage"][0] and seen["after_outage"][1][0]["status"] == "completed", seen)
     j.check("it_waits_for_its_hour_and_stops_when_turned_off", link not in str(seen["same_hour"]) and seen["off"] == [200, []], seen)
+
+
+LIST_IT = """
+import sys
+from app.config import get_settings
+from app.marketplace.marketplace3.outcome_pack_plays import outcome_pack_play_assets
+from app.marketplace.seed_service import fetch_publisher_id, upsert_catalog_asset
+from supabase import create_client
+s = get_settings()
+db = create_client(s.supabase_url, s.supabase_service_role_key)
+asset = next(a for a in outcome_pack_play_assets() if a.slug == sys.argv[1])
+print("LISTED", upsert_catalog_asset(db, fetch_publisher_id(db), asset, disposable_play_preview=True)["id"])
+"""
+CHECK_RESULTS = """
+import asyncio, sys
+from app.config import get_settings
+from app.connectors import hubspot, hubspot_oauth
+from app.services.outcome_attribution_service import OutcomeAttributionService
+from supabase import create_client
+hubspot.HUBSPOT_API_BASE = "HUBSPOT"  # The stand-in, as the server has it.
+hubspot_oauth.introspect_hubspot_access_token = lambda _token: {"hub_id": 1, "scopes": ["crm.objects.deals.read"], "expires_in": 1800}
+s = get_settings()
+db = create_client(s.supabase_url, s.supabase_service_role_key)
+print("CHECKED", asyncio.run(OutcomeAttributionService(settings=s)._measure_play_results_due(db, sys.argv[1])))
+"""
+MOVE = "marketing_to_sales_move_budget"
+
+
+def moved_budget(result: dict, env: dict) -> None:
+    """A briefing's suggestion carried out and learned from: suggested, started from the briefing, approved or refused, moved in the ads app,
+    counted again in the CRM four weeks later, and then weighed in the next briefing. Each by the product's own route or its own scheduled
+    step; only the four weeks are skipped, by moving each run's end back. Four weeks is also why the CRM's numbers are the same for all."""
+    owner, other, member = j.person("owner"), j.person("approver"), j.person("plain")
+    org = str(uuid4())
+    put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic ads', %s)", org, f"ads-{org[:8]}")
+    put("INSERT INTO environments (org_id, name, is_active) VALUES (%s, 'production', true)", org)  # As signing up does.
+    put("INSERT INTO org_billing (org_id, plan_code) VALUES (%s, 'command') ON CONFLICT (org_id) DO UPDATE SET plan_code='command'", org)
+    for who, role in ((owner, "owner"), (other, "admin"), (member, "member")):
+        put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, %s)", org, who["id"], role)
+    case = {"org": org, "requester": owner, "reviewer": other}
+    links = {}
+    for app, config in (("hubspot", {}), ("google_ads", {"customer_id": "1234567890"})):
+        links[app] = link = str(uuid4())
+        put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, %s, %s, 'inactive', 'production', %s)", link, org, app, app, json.dumps(config))
+        j.call("POST", f"/api/connectors/{link}/secrets", owner, org=org, body={"key_name": "oauth_tokens", "value": json.dumps(
+            {"access_token": "synthetic", "refresh_token": "synthetic", "expires_at": int(time.time()) + 86400})})
+        put("UPDATE connectors SET status='active' WHERE id=%s", link)
+
+    now = datetime.now(timezone.utc)
+    ago = lambda days: (now - timedelta(days=days)).isoformat()  # noqa: E731
+    deal = lambda name, n, days: {"id": f"{name}{n}", "properties": {"dealname": f"{name} {n}", "amount": "1000", "deal_currency_code": "USD", "createdate": ago(days),  # noqa: E731
+        "closedate": ago(-30), "hs_is_closed": "false", "hs_is_closed_won": "false", "hs_analytics_source": "PAID_SEARCH", "hs_analytics_source_data_1": name}}
+    # As much spent on both; Brand brings 3 of the 23 opportunities. Both brought more before: 40 in the weeks before these.
+    deals = [*(deal("Brand", n, 2 + 8 * n) for n in range(3)), *(deal("Search", n, 1.5 + 1.3 * n) for n in range(20)),
+             *(deal("Brand", 50 + n, 31 + 1.2 * n) for n in range(18)), *(deal("Search", 50 + n, 31 + 1.1 * n) for n in range(22))]
+    app = lambda **there: j.http.post(f"{j.STUB}/_m2/business", json={"hubspot": deals, "salesforce": [], "zendesk": [], "down": [], "slow": 0, **there})  # noqa: E731
+    ads = lambda: j.http.get(f"{j.STUB}/google_ads/_state").json()  # noqa: E731
+    app()
+    j.http.post(f"{j.STUB}/google_ads/_state", json={"moved": [], "campaigns": {"11": {"name": "Brand", "budget": 200_000_000}, "22": {"name": "Search", "budget": 200_000_000}},
+                "days": [[ago(d)[:10], n, 50, 40, 2] for d in range(1, 57) for n in ("11", "22")]})
+    python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731
+    said = lambda done, word: done.stdout.split(word)[1].strip() if word in done.stdout else j.until(f"{word}: {done.stderr[-1500:]}", 0, lambda: None)  # noqa: E731
+
+    def briefed() -> dict:
+        sweep = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
+        j.until("the briefing", 90, lambda: j.rows("SELECT 1 FROM intelligence_overview_sweeps WHERE id=%s AND status IN ('completed', 'partial')", sweep), 0.3)
+        page = j.call("GET", "/api/intelligence/overview", owner, org=org).json()
+        assert page["briefing"]["sweep_id"] == sweep
+        ways = [r["start"] for r in page["briefing"]["recommendations"] if r.get("start")]
+        return {"id": sweep, **(page["briefing"]["marketing_to_sales"] or {}), "ways": ways}
+
+    def start(briefing: str | None, who: dict = owner, **more):
+        return j.call("POST", f"/api/plays/{MOVE}/runs", who, org=org, body={"installationId": setup, **({"briefingId": briefing} if briefing else {}), **more}, ok=None)
+
+    def decided(run: str, decision: str) -> dict:
+        """Approved to start, then shown the exact change and decided by another person."""
+        j.call("POST", f"/api/approvals/{run}/approve", other, org=org, body={})
+        shown = j.until("the approval step", 90, lambda: next((r["w"] for r in j.rows(
+            "SELECT status, parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s", run) if r["status"] in ("awaiting_approval", *ENDED)), None), 1)
+        before = len(ads()["moved"])
+        j.call("POST", f"/api/workflows/runs/{run}/resume", other, org=org, body={"decision": decision})
+        ended = j.until("the run to end", 90, lambda: next((r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id=%s", run) if r["status"] in ENDED), None), 1)
+        return {"shown": shown, "sent_before": before, "sent_after": len(ads()["moved"]), "ended": ended}
+
+    checked = lambda: said(python(CHECK_RESULTS.replace("HUBSPOT\"", f"{j.STUB}/hubspot\""), org), "CHECKED")  # noqa: E731
+
+    def four_weeks_pass() -> None:
+        """For what was done so far, and not again for what is that old already."""
+        for table, when, which in (("play_runs", "started_at", "true"), ("workflow_runs", "completed_at", "completed_at IS NOT NULL"), ("intelligence_outcome_events", "created_at", "outcome_event='play_business_result'")):
+            put(f"UPDATE {table} SET {when}={when} - interval '28 days 1 hour' WHERE org_id=%s AND {which} AND {when} > now() - interval '28 days'", org)
+
+    results = lambda: j.rows("SELECT workflow_run_id::text AS run, metadata->>'verification_state' AS state, metadata->'verified' AS verified, metadata->'source_records' AS records, metadata->'source_record_candidates' AS left "  # noqa: E731
+                             "FROM intelligence_outcome_events WHERE org_id=%s AND outcome_event='play_business_result' ORDER BY created_at", org)
+    learned = lambda: j.rows("SELECT outcome_event, count(*) AS n FROM intelligence_outcome_events WHERE org_id=%s AND task_type='play_business_result' GROUP BY 1", org)  # noqa: E731
+
+    said(python(LIST_IT, f"growth-pipeline-play-{MOVE}"), "LISTED")
+    installed = j.call("POST", f"/api/marketplace/assets/growth-pipeline-play-{MOVE}/install", owner, org=org, body={}).json()
+    mode = j.call("PUT", f"/api/plays/{MOVE}/installation", owner, org=org, body={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"}).json()["installation"]
+    setup = mode["id"]
+    flow = j.call("GET", f"/api/plays/{MOVE}/workflow-bindings", owner, org=org).json()
+    seen = result["moved_budget"] = {"installed": installed, "setup": mode, "bound": flow}
+    first = seen["first"] = briefed()
+    seen["refused_starts"] = [start(None).status_code, start(str(uuid4())).status_code, start(first["id"], member).status_code]
+    bound_to = flow["workflowBindings"][0]["workflowId"]
+    other_values = {"FROM_CAMPAIGN_ID": "11", "TO_CAMPAIGN_ID": "22", "DAILY_AMOUNT": 9999}
+    seen["other_ways_in"] = [j.call("POST", "/api/workflows/execute", who, org=org, ok=None, body={"workflow_id": bound_to, "parameters": other_values, **named}).status_code
+                             for who, named in ((owner, {"playKey": MOVE}), (owner, {}), (member, {"playKey": MOVE}))]
+    seen["runs_made"] = j.rows("SELECT count(*) AS n FROM workflow_runs WHERE org_id=%s", org)[0]["n"]
+    # A start that failed before a run was made: the briefing isn't used up by it.
+    put("INSERT INTO play_runs (id, org_id, installation_id, play_key, play_version, operating_mode, status, started_at) VALUES (%s, %s, %s, %s, '1', 'ACT WITH APPROVAL', 'failed', now())",
+        str(uuid5(NAMESPACE_URL, f"gravitre:briefing-option:{org}:{first['id']}:{MOVE}")), org, setup, MOVE)
+    agreed = j.call("PATCH", "/api/settings/workspace", owner, org=org, body={"privateOutcomeOptIn": True}).json()
+    assert agreed["workspace"]["privateOutcomeOptIn"] is True
+    with ThreadPoolExecutor(2) as both:  # Twice at the same moment.
+        pair = list(both.map(lambda _: start(first["id"]), range(2)))
+    started = next(r for r in pair if r.status_code == 200).json()
+    seen["asked_twice"] = [sorted(r.status_code for r in pair), start(first["id"]).status_code]
+    seen["refused"] = decided(started["workflowRuns"][0]["runId"], "rejected")
+    seen["after_refusal"] = [results(), ads()["moved"]]
+    seen["refused_is_used_up"] = [r["start"] for r in j.call("GET", "/api/intelligence/overview", owner, org=org).json()["briefing"]["recommendations"] if r.get("start")]
+    moves = seen["moves"] = []
+    for n in range(5):
+        now_offered = briefed()
+        run = start(now_offered["id"]).json()["workflowRuns"][0]["runId"]
+        moves.append({"first": now_offered["first"], "run": run, **decided(run, "approved")})
+        if not n:
+            again = briefed()
+            seen["too_soon_again"] = [start(again["id"]).json()["detail"], again["ways"]]
+            seen["too_early"] = [checked(), learned()]
+        four_weeks_pass()
+    seen["budgets"] = ads()["campaigns"]
+    seen["done"] = j.until("the moves to be recorded", 60, lambda: r if len(r := results()) >= 5 else None, 1)
+    app(down=["hubspot"])
+    seen["crm_silent"] = [checked(), [r["state"] for r in results()], learned()]
+    app()
+    seen["before_checking"] = briefed()
+    seen["checked"] = [checked(), results(), learned()]
+    seen["checked_again"] = [checked(), learned()]
+    seen["after"] = briefed()
+    app(hubspot=[])
+
+    done, written = [r["run"] for r in moves], [m["shown"] for m in moves]
+    final = [r for r in seen["checked"][1] if r["state"] != "ACTIONED"]
+    weighed = lambda b: next(m for m in b["models"] if m["name"] == "recommendation_ranker")  # noqa: E731
+    j.check("a_suggested_move_starts_only_from_its_own_briefing_and_by_an_admin", first["first"] == "move_budget" and seen["refused_starts"] == [422, 422, 403]
+            and seen["other_ways_in"] == [422, 422, 422] and seen["runs_made"] == 0, seen)
+    j.check("one_briefing_starts_its_move_once", seen["asked_twice"] == [[200, 422], 422]
+            and "already started" in seen["refused_is_used_up"][0]["waiting"], [seen["asked_twice"], seen["refused_is_used_up"]])
+    j.check("a_refused_move_changes_nothing_and_teaches_nothing", seen["refused"]["ended"] == "failed" and seen["refused"]["sent_after"] == 0 and seen["after_refusal"] == [[], []]
+            and started["workflowRuns"][0]["runId"] not in str(seen["checked"]), seen["refused"])
+    j.check("the_approver_sees_the_exact_change_and_only_that_is_made_once", all(len(w) == 1 and w[0]["invoke_action"] == "googleads.campaigns.update_budget_split" and w[0]["arguments"]["daily_amount"] == 14.5
+            and [str(w[0]["arguments"][k]) for k in ("from_campaign_id", "to_campaign_id")] == ["11", "22"] for w in written)
+            and [[int(w[0]["arguments"][k]) for k in ("from_budget_micros", "to_budget_micros")] for w in written] == [[200_000_000 - n * 14_500_000, 200_000_000 + n * 14_500_000] for n in range(5)]
+            and [(m["sent_before"], m["sent_after"], m["ended"]) for m in moves] == [(n, n + 1, "completed") for n in range(5)], moves)
+    j.check("the_total_budget_stays_the_same", [c["budget"] for c in seen["budgets"].values()] == [127_500_000, 272_500_000], seen["budgets"])
+    j.check("a_campaign_is_not_moved_again_while_its_last_move_is_uncounted", "can be counted from" in seen["too_soon_again"][0] and seen["too_soon_again"][1] == [{"waiting": seen["too_soon_again"][0]}]
+            and first["ways"] == [{"play": MOVE}] and seen["after"]["ways"] == [], seen["too_soon_again"])
+    j.check("nothing_is_learned_before_four_weeks_or_while_the_crm_cannot_be_read", seen["too_early"] == ["0", []] and seen["crm_silent"] == ["0", ["ACTIONED"] * 5, []], [seen["too_early"], seen["crm_silent"]])
+    j.check("each_move_gets_one_result_read_from_the_crm", sorted(r["run"] for r in final) == sorted(done) and all(r["state"] == "VERIFIED FAILURE" and r["verified"] is True and len(r["records"]) == 1
+            and r["records"][0]["system"] == "hubspot" for r in final), final)
+    j.check("each_result_is_learned_once", seen["checked"][2] == [{"outcome_event": "business_metric_declined", "n": 5}] == seen["checked_again"][1], [seen["checked"][2], seen["checked_again"]])
+    j.check("checked_results_change_what_the_next_briefing_puts_first", seen["before_checking"]["first"] == "move_budget" and weighed(seen["before_checking"])["changed"] is False
+            and seen["after"]["first"] == "no_change" and weighed(seen["after"])["changed"] is True and seen["after"]["options"] == seen["before_checking"]["options"], [seen["before_checking"], seen["after"]])

@@ -725,8 +725,18 @@ def _play_writes(event: ExecutionOutcomeEvent) -> list[dict[str, Any]]:
                          else bool(is_mutating_action(action) or recipes_for_action(action)))
         if not consequential:
             continue
-        writes.append({"action": action, "output": ref, "params": safe_normalize_stored_dict(ref, key="params_ids")})
+        writes.append({"action": action, "output": ref, "params": safe_normalize_stored_dict(ref, key="params_ids"),
+                       "connector_id": ref.get("connector_used")})
     return writes
+
+
+def _evidence_connectors(event: ExecutionOutcomeEvent) -> dict[str, str]:
+    """The connection this run read each app with as evidence. An app read through two of them has none."""
+    found: dict[str, set[str]] = {}
+    for ref in dict(event.metadata or {}).get("connector_output_refs") or []:
+        if isinstance(ref, dict) and ref.get("success") and ref.get("evidence_connector_id"):
+            found.setdefault(str(ref.get("invoke_action") or "").split(".", 1)[0], set()).add(str(ref["evidence_connector_id"]))
+    return {app: next(iter(ids)) for app, ids in found.items() if len(ids) == 1}
 
 
 def _uuid_or_none(value: Any) -> str | None:
@@ -878,9 +888,11 @@ def _record_play_actioned_result(
         verification = meta.get("verification") if isinstance(meta.get("verification"), dict) else {}
 
         recorded = 0
+        read_with = _evidence_connectors(event)
         for ordinal, write in enumerate(writes):
             action_tool = write["action"]
-            candidates = source_record_candidates(action_tool, output=write["output"], params=write["params"])
+            candidates = source_record_candidates(action_tool, output=write["output"], params=write["params"],
+                                                  evidence_connectors=read_with)
             first = candidates[0] if candidates else {}
             entity_id = (
                 first.get("record_id")
@@ -919,7 +931,7 @@ def _record_play_actioned_result(
                 entity_type=entity_type,
                 entity_id=entity_id or None,
                 agent_id=_uuid_or_none(meta.get("agent_id") or params.get("agent_id")),
-                connector_id=_uuid_or_none(meta.get("connector_id")),
+                connector_id=_uuid_or_none(meta.get("connector_id") or write.get("connector_id")),
                 action_tools=(action_tool,),
                 evidence_ids=tuple(evidence_ids),
                 attribution_type=AttributionType.NONE,

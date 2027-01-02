@@ -637,6 +637,30 @@ ACTION_PARAMETERS: dict[str, dict[str, Any]] = {    "hubspot.contacts.get": {
         },
         "required": ["campaign_id"],
     },
+    "google_ads.campaigns.get_budget_split": {
+        "type": "object",
+        "properties": {
+            "from_campaign_id": {"type": "string", "description": "Campaign whose daily budget would get smaller."},
+            "to_campaign_id": {"type": "string", "description": "Campaign whose daily budget would grow by the same amount."},
+            "daily_amount": {"type": "number", "description": "How much a day would move, in account currency units."},
+            "customer_id": {"type": "string"},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["from_campaign_id", "to_campaign_id", "daily_amount"],
+    },
+    "google_ads.campaigns.update_budget_split": {
+        "type": "object",
+        "properties": {
+            "from_campaign_id": {"type": "string", "description": "Campaign whose daily budget gets smaller."},
+            "to_campaign_id": {"type": "string", "description": "Campaign whose daily budget grows by the same amount."},
+            "daily_amount": {"type": "number", "description": "How much a day to move, in account currency units."},
+            "from_budget_micros": {"type": "integer", "description": "The first campaign's daily budget as just read, in micros. Nothing is changed if it differs."},
+            "to_budget_micros": {"type": "integer", "description": "The second campaign's daily budget as just read, in micros. Nothing is changed if it differs."},
+            "customer_id": {"type": "string"},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["from_campaign_id", "to_campaign_id", "daily_amount", "from_budget_micros", "to_budget_micros"],
+    },
     "google_ads.campaigns.pause": {
         "type": "object",
         "properties": {

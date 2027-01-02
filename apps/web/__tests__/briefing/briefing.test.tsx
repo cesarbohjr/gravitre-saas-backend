@@ -238,4 +238,20 @@ describe("the briefing's buttons", () => {
     await press("Analyze my business")
     expect(did.read).toHaveBeenCalledTimes(2)
   })
+
+  it("leads to where a suggested change is asked for, and says so when it can't be yet", async () => {
+    const withStart = (start: object | undefined, sweep_id: string | null = "sweep-1") => view({ ...briefing, ...(sweep_id ? { sweep_id } : {}), recommendations: briefing.recommendations.map((r) => ({ ...r, start })) })
+    await show(withStart({ play: "marketing_to_sales_move_budget" }))
+    await press("Ask to move budget")
+    await show(withStart({ listing: "growth-pipeline-play-x" }))
+    await press("Set up budget moves")
+    expect(did.open.mock.calls).toEqual([["/plays/marketing_to_sales_move_budget?briefing=sweep-1"], ["/marketplace/assets/growth-pipeline-play-x"]])
+    await show(withStart({ waiting: "Its result can be counted from 30 January." }))
+    expect(box.textContent).toContain("Its result can be counted from 30 January.")
+    for (const none of [withStart(undefined), withStart({ play: "p" }, null), withStart({ waiting: "Later." })]) {
+      await show(none)
+      expect(box.textContent).not.toMatch(/Ask to move budget|Set up budget moves/)
+      expect(box.textContent).toContain("Make this a goal")
+    }
+  })
 })

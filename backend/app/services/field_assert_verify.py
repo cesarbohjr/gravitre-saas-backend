@@ -94,6 +94,32 @@ def find_stored_value(payload: dict[str, Any] | None, assert_field: str) -> str 
     return None
 
 
+BUDGET_MOVE = ("googleads.campaigns.update_budget_split", "google_ads.campaigns.update_budget_split")
+
+
+def read_moved_budgets(ctx: Any, args: dict[str, Any] | None) -> tuple[str, str, list[dict[str, Any]]]:
+    """A budget move changes two campaigns, so both are read back: each must hold what it had, less or plus the amount.
+
+    Gives the move's own ID, the action that read them, and what each should and does hold.
+    """
+    from decimal import Decimal
+
+    from app.connectors.google_ads import budget_move_id
+    from app.services.sealed_read_execution import invoke_compiled_read
+
+    sent, read = args or {}, "googleads.campaigns.get"
+    amount = int(Decimal(str(sent["daily_amount"])) * 1_000_000)
+    compared = []
+    for side, change in (("from", -amount), ("to", amount)):
+        campaign, due = str(sent[f"{side}_campaign_id"]), int(str(sent[f"{side}_budget_micros"])) + change
+        params = {"campaign_id": campaign, **({"connector_id": ctx.connector_id} if getattr(ctx, "connector_id", None) else {})}
+        out = invoke_compiled_read(ctx, read, params)
+        held = out.data if out.success and isinstance(out.data, dict) and str(out.data.get("id")) == campaign else {}
+        observed = None if held.get("budget_amount_micros") is None else str(held["budget_amount_micros"])
+        compared.append({"field": f"{side}_campaign_budget", "sealed": str(due), "observed": observed, "match": observed == str(due)})
+    return budget_move_id(sent["from_campaign_id"], sent["to_campaign_id"], sent["from_budget_micros"], sent["to_budget_micros"], amount), read, compared
+
+
 def verify_field_assert(
     *,
     invoke_action: str,
@@ -108,6 +134,19 @@ def verify_field_assert(
     action = str(invoke_action or "").strip().lower()
     if not action:
         return _unverified("no_invoke_action")
+
+    if action in BUDGET_MOVE:
+        try:
+            moved, read, compared = read_moved_budgets(ctx, request_params)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("field_assert follow-up failed action=%s err=%s", action, type(exc).__name__)
+            return _unverified("follow_up_read_failed", follow_up_attempted=True)
+        done = all(one["match"] for one in compared)
+        return FieldAssertResult(
+            verified=done, effect="updated" if done else "unknown",
+            detail="follow_up_field_assert_confirmed" if done else "field_value_mismatch" if all(one["observed"] for one in compared) else "field_absent_from_read_back",
+            read_action=read, entity_id=moved, field="budget_amount_micros", follow_up_attempted=True,
+            expected=", ".join(one["sealed"] for one in compared), observed=", ".join(str(one["observed"]) for one in compared))
 
     spec = resolve_success_verification(action)
     if spec.mode != "follow_up_field_assert":

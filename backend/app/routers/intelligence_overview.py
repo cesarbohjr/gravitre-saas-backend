@@ -17,6 +17,7 @@ from app.auth.platform_admin import is_org_admin_role
 from app.config import Settings, get_settings
 from app.services.business_assessment import without_removed_apps
 from app.services.business_assessment_reads import apps_in_use
+from app.services.briefing_run_inputs import with_ways_to_start
 from app.services.intelligence_overview_policy import CAN_TURN_OFF
 from app.services.intelligence_router import CAPABILITY_NAMES
 from app.services.intelligence_overview_readiness import score_readiness
@@ -64,7 +65,7 @@ def _db(settings: Settings):
     return get_supabase_client(settings)
 
 
-def _briefing(rows: list[dict], role: str, connections: list[dict]) -> dict | None:
+def _briefing(client, org_id: str, rows: list[dict], role: str, connections: list[dict]) -> dict | None:
     """The last finished briefing. It names customers, invoices and deals, so only owners and admins get it.
 
     An app removed or switched off since then is taken out of it.
@@ -74,7 +75,7 @@ def _briefing(rows: list[dict], role: str, connections: list[dict]) -> dict | No
     for row in rows:
         found = (row.get("results") or {}).get("briefing")
         if found and row.get("status") in {"completed", "partial"}:
-            return {**without_removed_apps(found, apps_in_use(connections)), "sweep_id": row.get("id")}
+            return with_ways_to_start(client, org_id, {**without_removed_apps(found, apps_in_use(connections)), "sweep_id": row.get("id")})
     return None
 
 
@@ -142,7 +143,7 @@ def overview(
         "actions": ((latest.data or [{}])[0].get("results") or {}).get("actions", []),
         "outcomes": ((latest.data or [{}])[0].get("results") or {}).get("outcomes", []),
         "latest_sweep": _without_briefing((latest.data or [None])[0]),
-        "briefing": _briefing(latest.data or [], member[2] if len(member) > 2 else "", connections) if apps_known else None,
+        "briefing": _briefing(client, org_id, latest.data or [], member[2] if len(member) > 2 else "", connections) if apps_known else None,
         "advisory_only": True,
         "data_limitations": ["Cross-connector historical analysis has not been certified.",
                              "No business-wide health score is inferred from connector count."],

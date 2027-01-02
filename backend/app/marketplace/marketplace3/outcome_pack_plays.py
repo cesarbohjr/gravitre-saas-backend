@@ -23,6 +23,12 @@ def is_pending_release_play(slug: str) -> bool:
     return any(slug.startswith(f"{pack_id}-play-") for pack_id in PENDING_RELEASE_PACKS)
 
 
+def _needs(play: dict[str, Any], listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pack's apps, for one Play: what it can't work without is required, and another Play's optional app isn't named."""
+    alone = {group[0] for group in play.get("required_connector_groups") or [] if len(group) == 1}
+    return [{**app, "required": True} for app in deepcopy(listed) if app["required"] or app["connectorType"] in alone]
+
+
 def outcome_pack_play_assets() -> list[Any]:
     # Lazy imports avoid a seed_catalog import cycle.
     from app.marketplace.seed_catalog import CatalogAsset
@@ -42,7 +48,7 @@ def outcome_pack_play_assets() -> list[Any]:
                 department=str(listing["department_label"]),
                 tags=[*[t for t in listing["tags"] if t != "outcome-pack"], "play", "marketplace-3"],
                 config=deepcopy(play),
-                required_connectors=deepcopy(listing["required_connectors"]),
+                required_connectors=_needs(play, listing["required_connectors"]),
                 business_outcome=str(play["outcome_events"][0]),
                 use_case=str(play["description"]),
             ))

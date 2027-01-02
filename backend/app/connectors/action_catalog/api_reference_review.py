@@ -92,6 +92,10 @@ AMBIGUOUS_REVIEW: dict[str, AmbiguityVerdict] = {
         "googleAds:search reads the current budget resource name before the "
         "campaignBudgets:mutate write.",
     ),
+    "google_ads.campaigns.update_budget_split": AmbiguityVerdict(
+        "extractor_correct",
+        "googleAds:search reads both campaigns before the one campaignBudgets:mutate that changes both budgets.",
+    ),
     "google_ads.structure.create": AmbiguityVerdict(
         "extractor_correct",
         "Genuinely creates a whole structure: budget, campaign, ad group, "
