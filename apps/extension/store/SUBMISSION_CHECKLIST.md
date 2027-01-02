@@ -1,34 +1,27 @@
-# CWS first publish checklist (Gravitre)
+# Updating the Chrome Web Store listing
 
-First-time publish **cannot** be completed by API alone: Google requires Store listing + Privacy tabs filled in the Developer Dashboard, then Submit for review.
+The listing exists: id `mdjhabfjkieockbppehakknkoeoalonj`. **Update it; don't add a new item.** A new one would have no users and a second address.
 
-## Package
+## Before
 
-- Zip: `apps/extension/dist/gravitre-extension-chrome.zip`
-- Rebuild: `python scripts/package-extension-chrome-store.py`
-- Manifest version: `0.5.1` (MV3)
+1. The website is released first. This version uses addresses the live website may not have.
+2. Get the package from the "Client packages (build only)" run on the released commit (`package-extension`), or make it: `python3 scripts/package-extension-chrome-store.py`. The same source always gives the same file; its checksum is in `gravitre-extension-chrome.json`.
+3. Its version must be higher than the one in the store. It is **0.8.0**.
 
-## Dashboard steps
+## In the dashboard
 
-1. Sign in: https://chrome.google.com/webstore/devconsole (account with 2FA).
-2. Pay one-time developer registration if prompted.
-3. **Add new item** → upload the zip.
-4. **Store listing** — copy from `LISTING.md` (name, summary, description, category Productivity).
-5. **Privacy** — copy from `PRIVACY_PRACTICES.md`.
-6. Upload icons (use `apps/extension/icons/icon128.png` as store icon; provide 1280×800 or 640×400 screenshots when available).
-7. Visibility: **Unlisted** (beta) or **Public**.
-8. **Submit for review** (optionally defer publish until after review).
+1. Sign in at https://chrome.google.com/webstore/devconsole with the account that owns the listing. It needs 2-Step Verification.
+2. Open Gravitre, then **Package** → **Upload new package**.
+3. **Compare the permissions** it shows with the version in the store. They haven't changed since 0.6.0. If the store has an older one, people may be asked to accept new permissions, and Chrome turns the extension off until they do.
+4. **Store listing:** copy the text from `LISTING.md`. The name comes from the package and corrects the misspelling.
+5. **Privacy:** copy `PRIVACY_PRACTICES.md`. Check the open items at its end first.
+6. Replace the screenshots (1280×800): the new Chat, an approval, the page overlay and the business briefing, with sample data only.
+7. **Submit for review**, with "publish automatically" off, so you choose the moment.
 
 ## After Google accepts
 
-Listing URL shape:
+1. Publish. Installed copies update by themselves, usually within a day.
+2. Check that **Add to Chrome** on gravitre.app/features/extension opens this listing and shows 0.8.0.
+3. Install it fresh in Chrome, Edge and Brave and sign in.
 
-`https://chromewebstore.google.com/detail/gravitre/<EXTENSION_ID>`
-
-1. Set Vercel env `NEXT_PUBLIC_CHROME_WEB_STORE_URL` to that URL (Production + Preview as needed).
-2. Redeploy `apps/web`.
-3. Confirm `/features/extension` CTA reads **Install from Chrome Web Store** and the link resolves.
-
-## API updates (later)
-
-After the first manual publish, note `PUBLISHER_ID` + `EXTENSION_ID` for Chrome Web Store API v2 upload/publish of future versions.
+A published version can't be taken back. To return to an earlier one, upload its code under a higher number.

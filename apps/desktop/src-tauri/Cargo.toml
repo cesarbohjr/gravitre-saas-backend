@@ -1,6 +1,6 @@
 [package]
 name = "gravitre-desktop"
-version = "0.4.1"
+version = "0.5.0"
 description = "Gravitre for desktop"
 authors = ["Gravitre"]
 edition = "2021"

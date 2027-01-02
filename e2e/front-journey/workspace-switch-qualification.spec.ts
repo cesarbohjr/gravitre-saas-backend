@@ -117,11 +117,12 @@ async function startVoiceSettled(page: Page) {
 test.describe("Workspace switch qualification: Voice", () => {
   test.skip(({ browserName }) => browserName !== "chromium", "fake microphone flags are Chromium-only")
 
-  test("the socket names the organization it opened for, and no environment (Core: environment applies at approve)", async ({ page }) => {
+  test("the socket names the organization and the environment it opened for", async ({ page }) => {
     const { sockets } = await startVoiceSettled(page)
     const params = new URL(sockets[0].url).searchParams
     expect(params.get("org_id")).toBe(HARNESS_ORG)
-    expect(params.has("environment") || params.has("env") || params.has("x-environment")).toBe(false)
+    // A browser socket can't send the environment as a header, so Voice carries the chosen one in the address.
+    expect(params.getAll("environment")).toEqual(["production"])
   })
 
   // Earlier this was recorded as a failure. That run never let the app settle on the harness org (the

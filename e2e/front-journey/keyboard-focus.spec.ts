@@ -19,7 +19,7 @@ const CASES: Case[] = [
   { page: "approvals", who: "enterpriseAdmin" },
   { page: "assignments", who: "mspOperatorInClient" },
   { page: "assignment-detail", who: "mspOperatorInClient" },
-  { page: "ai", who: "smbMember", ready: "What do you want to get done?" },
+  { page: "ai", who: "smbMember", ready: "What can I do for you?" },
   { page: "billing-states", who: "smbOwner" },
   { page: "connectors", who: "enterpriseAdmin" },
   { page: "settings-enterprise?section=command-center", who: "enterpriseAdmin", extra: enterpriseReads },

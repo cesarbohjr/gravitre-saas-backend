@@ -30,7 +30,7 @@ it("a web page or a pack's record found with the documents opens at its words, n
 it("every source is listed, and a memory is background, not a link", async () => {
   const host = document.body.appendChild(document.createElement("div"))
   const documents = Array.from({ length: 8 }, (_, i) => ({ title: `Doc ${i}`, passageId: `p${i}`, snippet: "x" }))
-  const result = { results: [...documents, { title: "Market report", snippet: "4%", url: "https://a.test/1", kind: "internet" }, ...["a", "b"].map((snippet) => ({ title: "agent_memory", snippet, kind: "memory" }))] }
+  const result = { results: [...documents, { title: "Market report", snippet: "4%", url: "https://a.test/1", kind: "internet" }, { title: "agent_memory", snippet: "a", kind: "memory" }, { title: "agent_memory", snippet: "b", sourceId: "memory:m1" }] }
   await act(async () => createRoot(host).render(<AssistantSourceLinks invocations={[{ toolName: "searchKnowledgeBase", state: "result", result } as never]} />))
   expect(host.querySelector("summary")?.textContent).toContain("9 sources")
   expect([...host.querySelectorAll("li button")].at(-1)?.textContent).toBe("Market report")

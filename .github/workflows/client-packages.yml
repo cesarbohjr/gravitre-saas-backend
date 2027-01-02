@@ -1,0 +1,161 @@
+# Builds every app people install, from one commit, and publishes nothing: the three desktop systems, Android, the
+# iPhone simulator app and the Chrome package. No signing key is used, so these are for checking a build, not for
+# customers. Releasing stays with desktop-tauri.yml and extension-release.yml, on main.
+name: Client packages (build only)
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/client-packages.yml'
+      - 'apps/desktop/src-tauri/tauri.conf.json'
+      - 'apps/mobile/src-tauri/tauri.conf.json'
+      - 'apps/extension/manifest.json'
+permissions:
+  contents: read
+concurrency:
+  group: client-packages
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pack twice; both must be the same file, and the packing must change no source
+        run: |
+          python3 scripts/package-extension-chrome-store.py
+          cp apps/extension/dist/gravitre-extension-chrome.zip first.zip
+          find apps/extension -name '*.js' -exec touch {} +
+          python3 scripts/package-extension-chrome-store.py
+          cmp first.zip apps/extension/dist/gravitre-extension-chrome.zip
+          git diff --exit-code
+          mkdir out && mv apps/extension/dist/gravitre-extension-chrome.* out/
+      - &keep
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-${{ github.job }}${{ matrix.name && format('-{0}', matrix.name) }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-apple-silicon, os: macos-latest, target: aarch64-apple-darwin, want: 'dmg' }
+          - { name: mac-intel, os: macos-latest, target: x86_64-apple-darwin, want: 'dmg' }
+          - { name: windows, os: windows-latest, target: x86_64-pc-windows-msvc, want: 'msi exe' }
+          - { name: linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, want: 'AppImage deb rpm' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build the installers with the locked packages
+        working-directory: apps/desktop
+        run: |
+          npm install -g --silent pnpm@10.28.0
+          rustup target add ${{ matrix.target }}
+          pnpm install --frozen-lockfile --silent
+          pnpm tauri build --ci --target ${{ matrix.target }} -- --locked
+      - name: Every expected installer is there, under this version
+        run: |
+          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json | tr -d '\r')
+          mkdir out
+          for kind in ${{ matrix.want }}; do
+            find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle -type f -name "*${version}*.${kind}" -exec cp {} out/ \;
+            ls out/*"${version}"*."${kind}"
+          done
+      - *keep
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *node
+      - name: Build the store bundle and the app, unsigned
+        working-directory: apps/mobile
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME" JAVA_HOME="$JAVA_HOME_17_X64"
+          npm install -g --silent pnpm@10.28.0
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          pnpm install --frozen-lockfile --silent
+          pnpm tauri android build --ci --apk --aab -- --locked
+      - name: Identity, version, and only the permissions the store form lists
+        run: |
+          mkdir out
+          find apps/mobile/src-tauri/gen/android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -exec cp {} out/ \;
+          ls out/*.aab
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$aapt2" dump badging out/*.apk | grep -E '^(package|minSdkVersion|targetSdkVersion|application-label:)' | tee out/android.txt
+          "$aapt2" dump permissions out/*.apk | sort -u | tee out/android-permissions.txt
+          version=$(jq -r .version apps/mobile/src-tauri/tauri.conf.json)
+          grep -q "name='app.gravitre.mobile' .*versionName='$version'" out/android.txt
+          ! grep -E 'ACCESS_LOCAL_NETWORK|CAMERA|LOCATION|CONTACTS|STORAGE|READ_MEDIA|PHONE|SMS' out/android-permissions.txt
+          grep -q 'android.permission.RECORD_AUDIO' out/android-permissions.txt
+      - *keep
+
+  iphone-simulator:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *node
+      - name: Make the iPhone project and build it for the simulator, which needs no Apple account
+        working-directory: apps/mobile
+        run: |
+          npm install -g --silent pnpm@10.28.0
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          pnpm install --frozen-lockfile --silent
+          pnpm tauri ios init --ci
+          pnpm tauri ios build --ci --debug --target aarch64-sim -- --locked
+      - name: Identity, version and the reasons iPhone shows people
+        run: |
+          app=$(find apps/mobile/src-tauri/gen/apple/build -type d -name '*.app' | head -1)
+          mkdir out
+          plutil -p "$app/Info.plist" | tee out/iphone-info.txt
+          version=$(jq -r .version apps/mobile/src-tauri/tauri.conf.json)
+          grep -q '"CFBundleIdentifier" => "app.gravitre.mobile"' out/iphone-info.txt
+          grep -q "\"CFBundleShortVersionString\" => \"$version\"" out/iphone-info.txt
+          grep -q NSMicrophoneUsageDescription out/iphone-info.txt
+          grep -q NSFaceIDUsageDescription out/iphone-info.txt
+          ditto -c -k --keepParent "$app" out/Gravitre-iphone-simulator.zip
+      - *keep
+
+  manifest:
+    needs: [extension, desktop, android, iphone-simulator]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: One list of every package, its version and its checksum
+        run: |
+          mkdir out
+          (cd packages && find . -type f ! -name '*.txt' ! -name '*.json' -exec sha256sum {} + | sort -k2) > out/SHA256SUMS
+          jq -n --arg commit "$(git rev-parse HEAD)" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+            --arg desktop "$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)" \
+            --arg phone "$(jq -r .version apps/mobile/src-tauri/tauri.conf.json)" \
+            --arg extension "$(jq -r .version apps/extension/manifest.json)" --rawfile sums out/SHA256SUMS \
+            '{commit:$commit, tree:$tree, signed:false, published:false, versions:{desktop:$desktop, phone:$phone, extension:$extension},
+              packages:[$sums | split("\n")[] | select(length>0) | {sha256:.[0:64], file:.[68:]}]}' | tee out/packages.json
+      - *keep

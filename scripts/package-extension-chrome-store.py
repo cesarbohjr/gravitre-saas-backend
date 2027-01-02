@@ -2,6 +2,7 @@
 """Zip apps/extension for Chrome Web Store upload (excludes store drafts / dist)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -66,9 +67,10 @@ def main() -> int:
         print(f"Wrote {PROVIDERS_JS} and {DESKTOP_PROVIDERS_TS}")
         return 0
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    count = 0
+    version = json.loads((SRC / "manifest.json").read_text())["version"]
+    files: dict[str, str] = {}
     with zipfile.ZipFile(OUT, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path in SRC.rglob("*"):
+        for path in sorted(SRC.rglob("*")):
             if not path.is_file():
                 continue
             rel = path.relative_to(SRC)
@@ -79,9 +81,17 @@ def main() -> int:
                 continue
             if path.name == "README.md":
                 continue
-            zf.write(path, rel.as_posix())
-            count += 1
-    print(f"Wrote {OUT} ({count} files)")
+            # A fixed date and mode, so the same source always makes the same file.
+            entry = zipfile.ZipInfo(rel.as_posix(), (2026, 1, 1, 0, 0, 0))
+            entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            body = path.read_bytes()
+            zf.writestr(entry, body)
+            files[rel.as_posix()] = hashlib.sha256(body).hexdigest()
+    digest = hashlib.sha256(OUT.read_bytes()).hexdigest()
+    (OUT_DIR / "gravitre-extension-chrome.json").write_text(
+        json.dumps({"version": version, "file": OUT.name, "sha256": digest, "files": files}, indent=2) + "\n"
+    )
+    print(f"Wrote {OUT} (version {version}, {len(files)} files, sha256 {digest})")
     print("Upload in Chrome Developer Dashboard, then set NEXT_PUBLIC_CHROME_WEB_STORE_URL.")
     return 0
 

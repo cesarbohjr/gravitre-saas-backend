@@ -1,10 +1,10 @@
 # Chrome Web Store — Privacy practices answers (Gravitre)
 
-Use these on the **Privacy** tab when creating the item.
+For the **Privacy** tab when updating the item. Draft until the founder approves the open items at the end.
 
 ## Single purpose
 
-Help operators enrich supported web pages and approve governed Gravitre catalog writes (same org session, approvals, and Outcomes as the web app).
+Use your Gravitre workspace beside the page you're on: ask questions, decide on proposed actions, and look up the people and companies a page shows.
 
 ## Permission justifications
 
@@ -29,6 +29,8 @@ Help operators enrich supported web pages and approve governed Gravitre catalog 
 - **Personally identifiable information:** Yes — page context may include name, email, title, company when visible on the page; sent to Gravitre API for enrich/actions only.
 - **Authentication:** Yes — session JWT stored in extension `chrome.storage.local` after connect.
 - **Website content:** Yes — visible page fields extracted for enrich; not used to train third-party models outside Gravitre’s product path.
+- **Questions and answers:** Yes — what the user types or says in Chat is sent to Gravitre and kept in that conversation.
+- **Voice:** only after the user presses the voice button. Chrome's own speech recognition turns speech into text and may send the audio to Google; the extension itself sends Gravitre only the text. Spoken answers come from Gravitre.
 - **Remote code:** No.
 
 ## Certifications
@@ -40,3 +42,9 @@ Help operators enrich supported web pages and approve governed Gravitre catalog 
 ## Privacy policy URL
 
 https://gravitre.app/privacy
+
+## Open before submitting
+
+1. Whether the public privacy policy covers the browser's speech recognition and voice in general. It doesn't today.
+2. The statement above about training third-party models needs the answer to O1 in `docs/delivery/FRONT_007_STORE_SUBMISSION_PREP.md`.
+3. Every certification is the founder's to make in the dashboard.

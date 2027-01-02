@@ -51,8 +51,10 @@ function knowledgeCitations(result: unknown): Citation[] {
       excerpt?: string
       kind?: string
     }
-    if (record.kind && BACKGROUND.has(record.kind)) {
-      const title = record.kind === "glossary" ? "Company definitions" : kindLabel(record.kind)
+    // Answers saved before rows said their kind have it in front of the id.
+    const kind = record.kind ?? /^(memory|graph|glossary):/.exec(String(record.sourceId ?? ""))?.[1]
+    if (kind && BACKGROUND.has(kind)) {
+      const title = kind === "glossary" ? "Company definitions" : kindLabel(kind)
       if (!citations.some((c) => c.background && c.title === title)) citations.push({ title, href: "", background: true })
       continue
     }
@@ -97,8 +99,8 @@ const opensHere = (c: Citation) => Boolean(!c.background && c.snippet && !c.href
 function CitationRows({ rows }: { rows: Citation[] }) {
   return (
     <ol className="list-decimal space-y-1 pl-4">
-      {rows.map((citation) => (
-        <li key={`${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
+      {rows.map((citation, index) => (
+        <li key={`${index}:${citation.passage ?? citation.href}:${citation.title}`} className="leading-snug">
           {citation.passage ? (
             <CitedPassage name={citation.title} passages={[citation.passage]} />
           ) : opensHere(citation) ? (

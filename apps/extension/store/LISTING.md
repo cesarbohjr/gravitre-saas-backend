@@ -4,7 +4,7 @@
 
 `https://chromewebstore.google.com/detail/mdjhabfjkieockbppehakknkoeoalonj`
 
-The store name is misspelled with a double "e". The store takes the name from the uploaded package's `manifest.json`, so the dashboard can't edit it. Fix it by uploading a new package (manifest name "Gravitre", version 0.5.1 or higher) and submitting it for review. The old id `iegkidilloajngolbpgfkaeglblnklol` was never live, so don't use it.
+The store name is misspelled with a double "e". The store takes the name from the uploaded package's `manifest.json`, so the dashboard can't edit it. Fix it by uploading a new package (manifest name "Gravitre", version 0.8.0) and submitting it for review. The old id `iegkidilloajngolbpgfkaeglblnklol` was never live, so don't use it.
 
 This URL is the default in `apps/web/lib/extension-install.ts`. `NEXT_PUBLIC_CHROME_WEB_STORE_URL` on Vercel overrides it. A load-unpacked zip is also published to the rolling GitHub release `extension-latest` by `.github/workflows/extension-release.yml`.
 
@@ -15,25 +15,21 @@ Note: Chrome Web Store **Dev Console** URLs (`chrome.google.com/webstore/devcons
 | Field | Value |
 |-------|--------|
 | Name | Gravitre |
-| Summary | Overlay enrich + approve governed CRM writes — same Outcomes as Gravitre chat. |
+| Summary | Ask about any page, approve what your agents propose and follow their work, with the same Gravitre workspace. |
 | Category | Productivity |
 | Language | English |
 
-### Description (short)
+### Description
 
-Gravitre brings your org’s governed catalog to LinkedIn, Gmail, Outlook, and company pages. Enrich from page context, approve writes once, and see them in Outcomes — not a parallel CRM bot and not DOM automation for HubSpot/Apollo.
+Gravitre in your browser, beside the page you're on.
 
-### Description (detailed)
+- **Ask** about the page or your business, by typing or by voice, and see which sources an answer used
+- **Approve or reject** what your agents propose. Nothing is changed in your apps before you do
+- **Follow** running work and your business briefing
+- **Look up** the person or company on LinkedIn, Gmail, Outlook, Salesforce and Slack; on other sites only after you allow it
+- Same account, workspace and permissions as gravitre.app
 
-- Connect with your existing gravitre.app org session
-- Enrich LinkedIn profiles, Gmail, Outlook web, and company sites
-- Approve catalog writes (Apollo / HubSpot when connected)
-- Same approval gate and Outcomes visibility as chat
-- Explicit host permissions only — no `<all_urls>`, no debugger
-
-Supported browsers for the public claim: **Chrome, Edge, Brave** (same MV3 pack).  
-**Not supported:** Firefox, Safari, mobile.  
-Does not automate InMail or click CRM UIs on your behalf. No agentic multi-step form control.
+Needs a Gravitre account. Works in Chrome, Edge and Brave. It doesn't click or type in other websites for you.
 
 ### Privacy
 
@@ -49,9 +45,9 @@ Upload the zip from `apps/extension/dist/gravitre-extension-chrome.zip` in the C
 
 ## Screenshots needed (human)
 
-1. LinkedIn overlay enrich  
-2. Approve write confirm  
-3. Outcomes entry with `browser_extension`  
-4. Popup Connect Gravitre  
+1. Chat in the side panel with an answer and its sources
+2. An approval waiting for a decision
+3. The overlay on a LinkedIn profile
+4. The business briefing
 
-Do not use mockups that claim Edge/Brave/Salesforce/Slack/workflows/chat until the matching version’s marketing update has shipped.
+Use sample data, and only what the submitted version does.
