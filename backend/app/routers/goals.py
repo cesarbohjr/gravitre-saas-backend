@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import AliasChoices, AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
+from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_admin, require_org_member
 from app.config import Settings, get_settings
 from app.connectors.rate_limit import RateLimitError
 from app.core.logging import get_logger
@@ -1660,6 +1662,53 @@ def goal_linked_progress_route(
     if get_goal(client, org, goal_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found")
     return goal_link_progress(client, org, goal_id)
+
+
+class GoalBriefing(BaseModel):
+    briefing_id: UUID = Field(alias="briefingId")
+    finding: str = Field(min_length=1, max_length=100)
+
+
+@router.get("/{goal_id}/measured")
+def goal_measured_route(
+    goal_id: str,
+    _user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """How a goal made from a business briefing is going, counted from the records it came from. ``measured`` is null for any other goal."""
+    from app.services.briefing_goals import how_it_goes
+    from app.services.goal_records import get_goal
+
+    client, org = shared_service_client(settings, create_client), _goal_org(org_id)
+    if get_goal(client, org, goal_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found")
+    return {"measured": how_it_goes(client, org, goal_id)}
+
+
+@router.post("/{goal_id}/measured")
+def tie_goal_to_briefing_route(
+    goal_id: str,
+    body: GoalBriefing,
+    admin: Annotated[tuple, Depends(require_admin)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """Counts a goal from the briefing it was made from, from now on. Done once; for those who may read the briefing, owners and admins."""
+    from app.services.briefing_goals import CannotCount, how_it_goes, tie
+    from app.services.goal_records import get_goal
+    from app.workflows.audit import write_audit_event
+
+    user, org = admin
+    client, actor = shared_service_client(settings, create_client), str(user.get("user_id") or "")
+    if get_goal(client, org, goal_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found")
+    try:
+        new = tie(client, org, goal_id, str(body.briefing_id), body.finding, actor or None, datetime.now(timezone.utc))
+    except CannotCount as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if new:
+        write_audit_event(client, org, actor, "goal.briefing.linked", "goal", goal_id, metadata={"briefing_id": str(body.briefing_id), "finding": body.finding})
+    return {"measured": how_it_goes(client, org, goal_id)}
 
 
 @router.get("/{goal_id}")

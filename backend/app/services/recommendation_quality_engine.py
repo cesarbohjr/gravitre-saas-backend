@@ -94,9 +94,9 @@ class RecommendationQualityEngine:
                 raw_conf = row.get("score")
             base = float(raw_conf) if raw_conf is not None else 0.5
             rec_id = str(row.get("id") or row.get("recommendation_id") or "")
-            known = None
+            known, checked = None, {}
             if learns:
-                known = await (self._proven_success_rate(org_id, row) if proven_only else self._known_success_rate(org_id, rec_id, row))
+                known = await (self._proven_success_rate(org_id, row, checked) if proven_only else self._known_success_rate(org_id, rec_id, row))
             historical = 0.5 if known is None else known
             quality = round(min(1.0, 0.55 * base + 0.25 * historical + 0.2 * dept_score), 4)
             enriched = dict(row)
@@ -104,6 +104,8 @@ class RecommendationQualityEngine:
             enriched["historical_success_rate"] = historical
             enriched["department_outcome_score"] = dept_score if dept_summary.get("status") == "ok" else None
             enriched["past_results_used"] = known is not None  # The department's score is the same for every row.
+            if checked:
+                enriched["past_results"] = checked
             if quality >= MIN_QUALITY_THRESHOLD:
                 ranked.append((quality, enriched))
         ranked.sort(key=lambda item: item[0], reverse=True)
@@ -384,15 +386,19 @@ class RecommendationQualityEngine:
         known = await self._known_success_rate(org_id, recommendation_id, row)
         return 0.5 if known is None else known
 
-    async def _proven_success_rate(self, org_id: str, row: dict[str, Any]) -> float | None:
-        """Like the one below, from verified results of this Play alone."""
+    async def _proven_success_rate(self, org_id: str, row: dict[str, Any], checked: dict[str, int] | None = None) -> float | None:
+        """Like the one below, from verified results of this Play alone. ``checked`` is given how many there were and how many of them worked."""
         play_key = _row_play_key(row)
         if not play_key or not outcome_learning_enabled(self.settings):
             return None
         result = await self._outcomes.calculate_outcome_score(
             org_id, "recommendation", f"{PLAY_RECOMMENDATION_PREFIX}{play_key}", since_days=90, proven_only=True
         )
-        return float(result["score"]) if result.get("status") == "ok" else None
+        if result.get("status") != "ok":
+            return None
+        if checked is not None:
+            checked.update(checked=int(result["events_count"]), worked=round(float(result["score"]) * int(result["events_count"])))
+        return float(result["score"])
 
     async def _known_success_rate(self, org_id: str, recommendation_id: str, row: dict[str, Any]) -> float | None:
         """What its past results say, or None when too few do. Nothing going well (0) is an answer too."""

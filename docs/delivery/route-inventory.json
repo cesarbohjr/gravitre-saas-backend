@@ -2486,6 +2486,16 @@
   },
   {
     "method": "GET",
+    "path": "/api/goals/{goal_id}/measured",
+    "name": "goal_measured_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/{goal_id}/measured",
+    "name": "tie_goal_to_briefing_route"
+  },
+  {
+    "method": "GET",
     "path": "/api/integrations",
     "name": "list_integrations_route"
   },
