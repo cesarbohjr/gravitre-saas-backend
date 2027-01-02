@@ -110,6 +110,18 @@ def list_invoices(
     return result.to_dict() if hasattr(result, "to_dict") else dict(result)
 
 
+def list_subscriptions(api_key: str, *, stripe_account: str | None = None, limit: int = 10, starting_after: str | None = None) -> dict[str, Any]:
+    """Ended ones too, each with its customer's name and email."""
+    params: dict[str, Any] = {"limit": max(1, min(int(limit), 100)), "status": "all", "expand": ["data.customer"]}
+    if starting_after:
+        params["starting_after"] = starting_after
+    try:
+        result = stripe.Subscription.list(api_key=api_key, stripe_account=stripe_account, **params)
+    except stripe.error.StripeError as exc:
+        raise _map_stripe_error(exc) from exc
+    return result.to_dict() if hasattr(result, "to_dict") else dict(result)
+
+
 def get_subscription(
     api_key: str,
     subscription_id: str,

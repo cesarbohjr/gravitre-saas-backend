@@ -261,6 +261,7 @@ def list_tickets(
     limit: int = 25,
     page: int = 1,
     newest_first: bool = False,
+    with_requester: bool = False,
     oauth_access_token: str | None = None,
 ) -> list[dict[str, Any]]:
     per_page = min(max(int(limit), 1), 100)
@@ -269,6 +270,8 @@ def list_tickets(
         params["page"] = page
     if newest_first:  # Zendesk lists the oldest first.
         params |= {"sort_by": "created_at", "sort_order": "desc"}
+    if with_requester:
+        params["include"] = "users"
     if status:
         params["status"] = status
     data = _request(
@@ -283,7 +286,8 @@ def list_tickets(
     tickets = data.get("tickets")
     if not isinstance(tickets, list):  # Not the same as having no tickets.
         raise ZendeskAPIError("Zendesk didn't answer with a list of tickets")
-    return [dict(t) for t in tickets if isinstance(t, dict)]
+    emails = {u.get("id"): u.get("email") for u in data.get("users") or [] if isinstance(u, dict)} if with_requester else {}
+    return [{**t, **({"requester_email": emails.get(t.get("requester_id"))} if with_requester else {})} for t in tickets if isinstance(t, dict)]
 
 
 def get_user(

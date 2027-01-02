@@ -122,6 +122,7 @@ from app.connectors.stripe_api import (
     StripeAPIError,
     get_subscription,
     list_invoices,
+    list_subscriptions,
     resolve_stripe_credentials,
     subscription_state,
     update_subscription,
@@ -2583,6 +2584,15 @@ def _exec_stripe_invoices_list(ctx: ToolContext, params: dict[str, Any]) -> Norm
     )
 
 
+def _exec_stripe_subscriptions_list(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    cid, api_key, stripe_account = _stripe_connector_and_key(ctx, params)
+    try:
+        data = list_subscriptions(api_key, stripe_account=stripe_account, limit=int(params.get("limit") or 10), starting_after=params.get("starting_after"))
+    except StripeAPIError as exc:
+        raise _handle_stripe_error(exc) from exc
+    return NormalizedResult(success=True, action="stripe.subscriptions.list", connector_id=cid, data={"subscriptions": data})
+
+
 def _exec_stripe_subscriptions_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, api_key, stripe_account = _stripe_connector_and_key(ctx, params)
     subscription_id = params.get("subscription_id") or params.get("subscriptionId")
@@ -4254,6 +4264,7 @@ def _exec_zendesk_tickets_list(ctx: ToolContext, params: dict[str, Any]) -> Norm
             limit=int(params.get("limit") or 25),
             page=int(params.get("page") or 1),
             newest_first=params.get("newest_first") is True,
+            with_requester=params.get("with_requester") is True,
             oauth_access_token=oauth_token,
         )
     except ZendeskAPIError as exc:
@@ -5093,6 +5104,7 @@ _TOOL_REGISTRY: dict[str, ToolExecutor] = {
     "quickbooks.journalentries.create": _exec_quickbooks_journalentries_create,
     "stripe.invoices.list": _exec_stripe_invoices_list,
     "stripe.subscriptions.get": _exec_stripe_subscriptions_get,
+    "stripe.subscriptions.list": _exec_stripe_subscriptions_list,
     "stripe.subscriptions.update": _exec_stripe_subscriptions_update,
     "pagerduty.incidents.acknowledge": _exec_pagerduty_incidents_acknowledge,
     "pagerduty.incidents.add_note": _exec_pagerduty_incidents_add_note,

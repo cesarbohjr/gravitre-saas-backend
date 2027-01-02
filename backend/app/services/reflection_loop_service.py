@@ -30,7 +30,7 @@ class ReflectionLoopService:
         failed_tools = [
             row
             for row in (tool_results or [])
-            if isinstance(row, dict) and row.get("success") is False
+            if isinstance(row, dict) and (row.get("success") is False or row.get("error"))
         ]
 
         should_revise = False

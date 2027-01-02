@@ -88,7 +88,7 @@ def test_persisted_measurement_scope(case, monkeypatch):
             windows[m.READ_EXPECTED_SOURCE] = source
             provider.return_value.measurement_source = source
         result = reader(SimpleNamespace(read_action="freshservice.tickets.get", baseline_read=False,
-                                        key="freshservice-ticket-resolution"), "42", windows)
+                                        key="freshservice-ticket-resolution", read_as_evidence=False, record_tokens={}), "42", windows)
         provider.assert_called_once()
         assert provider.call_args.args[0].connector_id == CONNECTOR
         assert provider.call_args.args[0].environment_name == "synthetic"

@@ -163,7 +163,11 @@ class IntelligenceOutcomeCoordinator:
 
             meta = get_meta_learning_service(self.settings)
             if meta.is_enabled():
-                polarity = "positive" if float((response.get("confidence") or 0)) >= 0.65 else "neutral"
+                # Chat sends the whole confidence record, the router only its number.
+                confidence = response.get("confidence")
+                if isinstance(confidence, dict):
+                    confidence = confidence.get("score")
+                polarity = "positive" if float(confidence or 0) >= 0.65 else "neutral"
                 retrieval = response.get("retrieval_effectiveness") or classification.get("retrieval_effectiveness") or {}
                 if isinstance(retrieval, dict):
                     score = retrieval.get("retrieval_score")
