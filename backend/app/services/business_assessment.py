@@ -624,10 +624,10 @@ def _summary(findings: list[dict[str, Any]], coverage: dict[str, Any]) -> list[s
 
 _CAMPAIGN_TITLES = {
     "spend_without_sales": "{name} costs much more for each opportunity than your other campaigns",
-    "conversions_without_sales": "{name} looks fine in {ads}, but few of its clicks reach {crm}",
+    "conversions_without_sales": "{name} looks fine in {ads}, but brings fewer opportunities for the money",
     "recent_fall": "{name} converts far fewer of its clicks since last week",
     "weaker_deals": "{name}'s deals look less likely to hold",
-    "partner_growth": "Opportunities that didn't come from ads are growing faster",
+    "partner_growth": "More opportunities are coming without ads",
 }
 
 
@@ -648,7 +648,7 @@ def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> N
         goal = compared["goal"]
         name = named.get(f["campaign"]) or "A campaign"
         w.finding(ads, f["relationship"] + (f":{f['campaign']}" if said[f["relationship"]] > 1 else ""), "opportunity" if f["relationship"] == "partner_growth" else "risk",
-                  _CAMPAIGN_TITLES[f["relationship"]].format(name=name, ads=ads.label, crm=crm.label), f["text"],
+                  _CAMPAIGN_TITLES[f["relationship"]].format(name=name, ads=ads.label), f["text"],
                   (f"Moving {money(move['amount'], move['currency'])} of its budget to {named[move['to']]} keeps the total the same. You can also leave it, and nothing moves unless you approve it. " if mine and move else "")
                   + "These things happened together. That doesn't show that one led to the other.",
                   metrics=spend, records=_shown(sorted((deals[i] for i in f["records"] if i in deals), key=lambda d: -(d.get("amount") or 0)), value="amount", date="created"),
@@ -677,7 +677,7 @@ def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] |
         "no_action": "You can leave all of this as it is. Nothing is changed unless you start it.",
         "limits": ["Figures come from your apps' own records. Gravitre hasn't corrected them.",
                    "Things that happen together are shown together. That doesn't mean one caused the other.",
-                   *([compared["text"][0]] if compared and compared["state"] != "compared" else [])],
+                   *((compared["notes"] if compared["state"] == "compared" else compared["text"][:1]) if compared else [])],
         **({"marketing_to_sales": {**compared, "apps": sorted({r.app for r in readings if r.kind in ("ads", "deals")})}} if compared else {}),
     }
 

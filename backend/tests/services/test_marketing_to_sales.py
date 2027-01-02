@@ -225,8 +225,36 @@ def test_sources_that_cost_nothing_are_told_from_ads_this_app_does_not_list():
     grown = deals("Referrals", 25, before=3)
     out = look(read(even()[0].rows, even()[1].rows + grown))
     assert out["first"] == "partner" and [f["relationship"] for f in out["findings"]] == ["partner_growth"]
-    out = look(read(even()[0].rows, even()[1].rows + [{**d, "paid": True} for d in grown]))
-    assert out["first"] == "no_change" and "25 opportunities come from ad campaigns Google Ads doesn't list" in " ".join(out["text"])
+    out = look(read(even()[0].rows, even()[1].rows + [{**d, "free": False} for d in grown]))
+    assert out["first"] == "no_change" and not out["findings"] and "25 opportunities come from campaigns that Google Ads shows no spend for" in " ".join(out["notes"])
+    stopped = [x for x in ads(("c", 300, 3)) if x["day"] < NOW - timedelta(days=31)]  # An ad campaign of theirs that stopped.
+    for name in ("c", "Campaign c"):
+        out = look(read(even()[0].rows + stopped, even()[1].rows + deals(name, 25, before=5)))
+        assert out["first"] == "no_change" and not out["findings"]
+
+
+@pytest.mark.parametrize("new, old", [(48, 55), (50, 50), (12, 9)])
+def test_free_sources_that_only_held_up_better_have_not_grown(new, old):
+    out = look(read(even()[0].rows, deals("a", 20, before=60) + deals("b", 20, before=60) + deals("Referrals", new, before=old)))
+    assert out["first"] == "no_change" and not out["findings"]
+
+
+def test_a_campaign_that_caught_up_is_not_one_to_take_from():
+    out = look(read(ads(("a", 300, 3), ("b", 300, 3)), deals("a", 16, before=2) + deals("b", 15, before=70)))
+    assert out["first"] == "no_change" and not out["findings"] and out["goal"] is None and not [o for o in out["options"] if o["kind"] == "move_budget" and o["moves"][0]["from"] == "a"]
+
+
+def test_nothing_looks_fine_in_ads_without_conversions():
+    out = look(read(ads(("a", 300, 0), ("b", 300, 0)), uneven()[1].rows))
+    assert out["findings"][0]["relationship"] == "spend_without_sales" and "look fine" not in " ".join(out["text"])
+
+
+def test_a_recent_fall_only_says_when_the_opportunities_came_if_it_is_so():
+    rows = ads(("a", 300, 12, 2), ("b", 300, 12), ("c", 300, 12))
+    others = deals("b", 15) + deals("c", 15)
+    said = look(read(rows, deals("a", 15) + others))["findings"][0]
+    assert "of its 15 opportunities accepted by sales in the last 30 days came before that" in said["text"] and len(said["records"]) == 16
+    assert "came before that" not in look(read(rows, deals("a", 15, span=6) + others))["findings"][0]["text"]
 
 
 def past(db, kind, state, n=8, *, org=ORG, verified=True, days=5):
@@ -311,7 +339,7 @@ def briefed(monkeypatch):
                 "metrics": {"costMicros": str(cost * 1_000_000), "clicks": "100", "conversions": 3}}
 
     go.ads = [ad(name, d) for name in ("dear", "good") for d in range(59)]
-    go.deals = [hubspot_deal(f"{name}{p}{k}", f"{name} ads", p + 0.5 + k * 29 / n, now) for name, n in (("dear", 5), ("good", 30)) for p in (0, 30) for k in range(n)]
+    go.deals = [hubspot_deal(f"{name}{p}{k}", f"{name} ads", p + 0.5 + k * 29 / n, now) for name, n in (("dear", 5), ("good", 30)) for p in (0, 30) for k in range(n)] + [hubspot_deal(f"x{k}", None, 3, now) for k in range(2)]
     go.now = now
     return go
 
@@ -319,7 +347,10 @@ def briefed(monkeypatch):
 def test_the_briefing_shows_it_with_its_records_and_a_goal_to_approve(briefed):
     brief, asked = briefed({"google_ads": briefed.ads, "hubspot": apps.hubspot(*briefed.deals)})
     (f,) = [f for f in brief["findings"] if f["id"].startswith("google_ads:") and "sales" in f["areas"]]
-    assert f["id"] == "google_ads:conversions_without_sales" and f["sources"] == ["Google Ads", "HubSpot"] and f["record_count"] == 10 and f["records_label"] == "10 opportunities"
+    assert f["id"] == "google_ads:conversions_without_sales" and f["sources"] == ["Google Ads", "HubSpot"] and f["record_count"] == 5 and f["records_label"] == "5 opportunities"
+    assert f["title"] == "dear ads looks fine in Google Ads, but brings fewer opportunities for the money"
+    assert "We don't know the approved spend in this currency, so no move goes above what is spent now." in brief["limits"]
+    assert "2 opportunities have no campaign we can tell, so they are not credited to any." in brief["limits"]
     goal = next(r for r in brief["recommendations"] if r["finding_id"] == f["id"])["goal"]
     assert goal["baseline"] == 35 and goal["target"] > 35 and goal["needs"] == ["Google Ads", "HubSpot"] and "created in the CRM" in goal["metric"]
     assert len(brief["marketing_to_sales"]["models"]) == 4 and "approved" in f["detail"] + f["why"] + " ".join(brief["marketing_to_sales"]["text"])
@@ -332,7 +363,7 @@ def test_an_app_removed_since_takes_the_comparison_with_it(briefed):
     assert "marketing_to_sales" in without_removed_apps(brief, {"c-google_ads", "c-hubspot"})
     for left in ({"c-google_ads"}, {"c-hubspot"}):
         kept = without_removed_apps(brief, left)
-        assert "marketing_to_sales" not in kept and not [f for f in kept["findings"] if "dear" in str(f)] and "dear ads" not in str(kept["limits"])
+        assert "marketing_to_sales" not in kept and not [f for f in kept["findings"] if "dear" in str(f)] and not [x for x in kept["limits"] if "campaign" in x or "spend" in x]
 
 
 def test_what_could_not_be_compared_is_a_limit_and_one_app_alone_is_not(briefed):
@@ -343,22 +374,26 @@ def test_what_could_not_be_compared_is_a_limit_and_one_app_alone_is_not(briefed)
 
 
 def test_a_comparison_that_breaks_leaves_the_rest_of_the_briefing(briefed, monkeypatch):
-    async def broken(*_a, **_k):
+    from app.services import business_assessment
+
+    def broken(*_a, **_k):
         raise RuntimeError("no")
 
-    monkeypatch.setattr(m, "investigate_marketing_to_sales", broken)
-    brief, _ = briefed({"google_ads": briefed.ads, "hubspot": apps.hubspot(*briefed.deals)})
-    assert brief["metrics"] and "couldn't be compared this time" in " ".join(brief["limits"])
+    for where, name in ((m, "investigate_marketing_to_sales"), (business_assessment, "_campaigns")):
+        with monkeypatch.context() as patch:
+            patch.setattr(where, name, broken)
+            brief, _ = briefed({"google_ads": briefed.ads, "hubspot": apps.hubspot(*briefed.deals)})
+        assert brief["metrics"] and "couldn't be compared this time" in " ".join(brief["limits"])
 
 
 def test_where_a_deal_came_from_is_what_the_crm_recorded():
     def came(**p):
         row = apps.reads._hubspot({"id": "1", "properties": {"hs_is_closed": "false", **p}})
-        return row["campaign"], row["paid"]
+        return row["campaign"], row["free"]
 
-    assert came(hs_analytics_source="PAID_SEARCH", hs_analytics_source_data_1="Brand") == ("Brand", True)
-    assert came(hs_analytics_source="PAID_SOCIAL", hs_analytics_source_data_1="Facebook", hs_analytics_source_data_2="Spring") == ("Spring", True)
-    assert came(hs_analytics_source="REFERRALS") == ("Referrals", False)
+    assert came(hs_analytics_source="PAID_SEARCH", hs_analytics_source_data_1="Brand") == ("Brand", False)
+    assert came(hs_analytics_source="PAID_SOCIAL", hs_analytics_source_data_1="Facebook", hs_analytics_source_data_2="Spring") == ("Spring", False)
+    assert came(hs_analytics_source="REFERRALS") == ("Referrals", True)
     assert came(hs_analytics_source="OFFLINE") == came() == (None, False)
 
 

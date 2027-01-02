@@ -139,14 +139,20 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
         raise RuntimeError("connected apps could not be read")
     now = datetime.now(timezone.utc)
     readings, not_supported = read_business(client, org_id, connected, settings, now=now, on_read=on_read, started=started)
-    return assess(readings, now=now, not_supported=not_supported, compared=_campaigns_and_sales(client, settings, org_id, readings, now))
+    try:
+        return assess(readings, now=now, not_supported=not_supported, compared=_campaigns_and_sales(settings, org_id, readings, now))
+    except Exception as exc:  # noqa: BLE001 — comparing campaigns with sales must not cost the rest of the briefing.
+        from app.services.marketing_to_sales import stopped
+
+        logger.warning("campaign comparison failed error=%s", type(exc).__name__)
+        return assess(readings, now=now, not_supported=not_supported, compared=stopped("Your campaigns and sales records couldn't be compared this time."))
 
 
-def _campaigns_and_sales(client: Any, settings: Settings, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
-    """Ads and CRM records read together, where the workspace has both. It failing must not cost the rest of the briefing."""
+def _campaigns_and_sales(settings: Settings, org_id: str, readings: list[Any], now: datetime) -> dict[str, Any] | None:
+    """Ads and CRM records read together, where the workspace has both."""
     from app.ml.bound_training_data import collect_bound_records
     from app.ml.training_consent import training_is_approved
-    from app.services.marketing_to_sales import LOSS, investigate_marketing_to_sales, stopped
+    from app.services.marketing_to_sales import LOSS, investigate_marketing_to_sales
     from app.services.recommendation_quality_engine import RecommendationQualityEngine
 
     if {"ads", "deals"} - {r.kind for r in readings}:
@@ -162,11 +168,7 @@ def _campaigns_and_sales(client: Any, settings: Settings, org_id: str, readings:
         return await investigate_marketing_to_sales(readings, now=now, org_id=org_id, approved_spend=None, deal_history=closed, training_approved=approved,
                                                     revenue_history=[], ranker=RecommendationQualityEngine(settings))
 
-    try:
-        return asyncio.run(compare())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("campaign comparison failed error=%s", type(exc).__name__)
-        return stopped("Your campaigns and sales records couldn't be compared this time.")
+    return asyncio.run(compare())
 
 
 def _settle_completed_sweep(client: Any, org_id: str, sweep_id: str) -> None:

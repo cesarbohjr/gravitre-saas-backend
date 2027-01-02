@@ -6511,6 +6511,6 @@ NOT SCORED YET. For K3, "results follow each source's own permissions". Code rev
 
 **What the builder's own cases showed (two sets of 230, not the scored ones).** Reading both apps together beat either plain rule. The detector and the loss model each helped against having nothing. Neither was better than a plain rule of a few lines. The revenue forecaster is the average of the last 14 points, and has no say.
 
-**Limits on the real path today.** No CRM read here has a date sales accepted a deal, so it says "created". No app or setting says what spend was approved, so a move never goes above present spend, and the page says the approved amount isn't known. The loss model needs an engagement score that no connected CRM read gives, so it is always left out there. Pipedrive deals come without a campaign. Weekly revenue isn't read for long enough to project. Learning from past results stays off.
+**Limits on the real path today.** No CRM read here has a date sales accepted a deal, so it says "created". No app or setting says what spend was approved, so a move never goes above present spend, and the briefing's limits say the approved amount isn't known. The loss model needs an engagement score that no connected CRM read gives, so it is always left out there. Pipedrive deals come without a campaign. Weekly revenue isn't read for long enough to project. Learning from past results stays off.
 
 Status: BUILT, NOT SCORED.

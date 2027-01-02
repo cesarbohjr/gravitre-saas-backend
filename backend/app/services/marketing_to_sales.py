@@ -27,7 +27,7 @@ PLAY = "marketing_to_sales_"
 
 class _Campaign:
     def __init__(self, row: dict[str, Any]) -> None:
-        self.id, self.name, self.currency = row["id"], row["name"], row.get("currency")
+        self.id, self.name, self.currency = row["id"], row.get("name") or f"Campaign {row['id']}", row.get("currency")
         self.days: list[dict[str, Any]] = []  # Both periods.
         self.deals: list[dict[str, Any]] = []
         self.spend = self.clicks = self.conversions = 0
@@ -43,6 +43,11 @@ class _Campaign:
 
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _at(d: dict[str, Any]) -> datetime | None:
+    """When sales accepted it, or when it was created where the CRM has no such date."""
+    return d.get("accepted") if "accepted" in d else d.get("created")
 
 
 def _nothing(state: str, why: list[str], models: list[dict[str, Any]], rule: str = "accepted_date", **more: Any) -> dict[str, Any]:
@@ -210,11 +215,16 @@ def _sides(campaigns: list[_Campaign], falls: dict[str, tuple[float, float]], ho
         sure = {"accepted": gap / sqrt(1 / mine + 1 / theirs), "fall": falls.get(c.id, (1, 0))[1], "hold": weaker.get(c.id, (1, 0))[1]}
         to = max(others, key=lambda o: (worth[o.id], o.id))
         whole = log(worth[to.id] / worth[c.id])
-        if whole <= 0:
+        # What the last period alone says. A campaign that has caught up since isn't one to take from.
+        lately = lambda one: (len(one.now) + 0.5) / one.spend * falls.get(one.id, (1.0,))[0] * weaker.get(one.id, (1.0,))[0]  # noqa: E731
+        if whole <= 0 or lately(to) <= lately(c):
             continue
+        rest = (sum(len(o.now) for o in others) + 0.5) / sum(o.spend for o in others)
+        if log(rest / ((len(c.now) + 0.5) / c.spend)) < MIN_GAP:
+            sure["accepted"] = min(sure["accepted"], SURE["accepted"] - 0.5)
         reasons = [k for k, v in sure.items() if v >= SURE[k]] if whole >= MIN_GAP else []
         score = max(v - SURE[k] for k, v in sure.items()) if whole >= MIN_GAP else -2.0
-        made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
+        made = {"from": c, "to": to, "reasons": reasons, "score": score, "gap": whole, "sure": sure, "more": worth[to.id] - worth[c.id], "left": falls.get(c.id, (1.0,))[0], "hold": weaker.get(c.id, (1.0,))[0]}
         signs += [(c, k) for k in reasons]
         if best is None or (bool(reasons), whole if reasons else score) > (bool(best["reasons"]), best["gap"] if best["reasons"] else best["score"]):
             best = made
@@ -285,7 +295,7 @@ async def investigate_marketing_to_sales(
         if d["id"] in done:
             left["duplicate"] = left.get("duplicate", 0) + 1
             continue
-        when = d.get("accepted") if "accepted" in d else d.get("created")
+        when = _at(d)
         if not when or not before < when <= now:
             continue
         done.add(d["id"])
@@ -305,7 +315,7 @@ async def investigate_marketing_to_sales(
             elsewhere.setdefault(said, []).append({**d, "_recent": recent})
 
     all_days = [x["day"] for c in shown.values() for x in c.days]
-    arrivals = [d.get("accepted") if "accepted" in d else d["created"] for c in shown.values() for d in c.now]
+    arrivals = [when for c in shown.values() for d in c.now if (when := _at(d))]
     # Ads for some of the window against opportunities for all of it, or the other way round, isn't a comparison.
     uneven = bool(all_days) and (min(all_days) > start + timedelta(days=3) or max(all_days) < now - timedelta(days=4))
     uneven = uneven or (len(arrivals) >= MIN_ACCEPTED and (min(arrivals) > start + timedelta(days=15) or max(arrivals) < now - timedelta(days=15)))
@@ -332,7 +342,7 @@ async def investigate_marketing_to_sales(
         return _nothing("couldnt_check", [f"{ads.label} and {crm.label} cover different days, so a cost for each opportunity would be wrong.", *text], idle, rule,
                         **{k: v for k, v in figures.items() if k != "accepted_rule"})
     if total < MIN_ACCEPTED:
-        return {**_nothing("too_thin", [f"Only {count(total, 'opportunity', 'opportunities')} {arrived} can be tied to a campaign in the last {WINDOW_DAYS} days. That is too few to compare them.", *text], idle), **figures}
+        return {**_nothing("too_thin", [(f"Only {count(total, 'opportunity', 'opportunities')}" if total else "No opportunity") + f" {arrived} can be tied to a campaign in the last {WINDOW_DAYS} days. That is too few to compare them.", *text], idle), **figures}
 
     # A campaign that began in the window may have opportunities still on their way, and a stopped one has nothing to give.
     settled = [c for c in shown.values() if c.spend > 0 and min(x["day"] for x in c.days) <= start + timedelta(days=3)]
@@ -347,9 +357,11 @@ async def investigate_marketing_to_sales(
     falls, detector_line = await _falls(settled, now, modes[DETECTOR])
     holds, loss_line = await _holds({c.id: [d for d in c.deals if d.get("state", "open") == "open"] for c in settled}, deal_history, training_approved, modes[LOSS], ranker.settings)
 
-    bought = {name: some for name, some in elsewhere.items() if any(d.get("paid") for d in some)}
+    # Free only where the CRM says so. A campaign that stopped, or one whose kind isn't known, may have been paid for.
+    known = {c.id for c in campaigns.values()} | {c.name for c in campaigns.values()}
+    bought = {name: some for name, some in elsewhere.items() if name in known or not all(d.get("free", True) for d in some)}
     if recent := sum(d["_recent"] for some in bought.values() for d in some):
-        text.append(f"{count(recent, 'opportunity comes', 'opportunities come')} from ad campaigns {ads.label} doesn't list, so {'it is' if recent == 1 else 'they are'} kept apart.")
+        text.append(f"{count(recent, 'opportunity comes', 'opportunities come')} from campaigns that {ads.label} shows no spend for in these {WINDOW_DAYS} days, so {'it is' if recent == 1 else 'they are'} kept apart.")
     others = [(name, [d for d in some if d["_recent"]], [d for d in some if not d["_recent"]]) for name, some in elsewhere.items() if name not in bought]
     partner = None
     if others:
@@ -357,20 +369,23 @@ async def investigate_marketing_to_sales(
         paid_old = sum(len(c.deals) for c in shown.values()) - total
         growth = log((new + 0.5) / (old + 0.5)) - log((total + 0.5) / (paid_old + 0.5))
         sure = growth / sqrt(1 / (new + 0.5) + 1 / (old + 0.5) + 1 / (total + 0.5) + 1 / (paid_old + 0.5))
-        partner = {"new": new, "old": old, "sure": sure, "records": sorted(d["id"] for x in others for d in x[1]), "names": sorted(x[0] for x in others)}
+        itself = log((new + 0.5) / (old + 0.5)) / sqrt(1 / (new + 0.5) + 1 / (old + 0.5))  # It must have grown, not only held up better.
+        partner = {"new": new, "old": old, "sure": min(sure, itself), "records": sorted(d["id"] for x in others for d in x[1]), "names": sorted(x[0] for x in others)}
     over = bool(approved and approved["over"])
 
+    here = round(sum(c.spend for c in shown.values() if c.currency == main), 2)  # One currency's, never a sum of several.
+
     def options(sides: dict[str, Any] | None) -> list[dict[str, Any]]:
-        out = [{"id": PLAY + "no_change", "play_key": PLAY + "no_change", "kind": "no_change", "moves": [], "spend_after": spent, "confidence": 0.5}]
+        out = [{"id": PLAY + "no_change", "play_key": PLAY + "no_change", "kind": "no_change", "moves": [], "spend_after": here, "confidence": 0.5}]
         if over:
             return out
         if sides:
             amount = int(STEP * sides["from"].spend * 100) / 100
             if amount > 0:
-                out.append({"id": PLAY + "move_budget", "play_key": PLAY + "move_budget", "kind": "move_budget", "spend_after": spent, "confidence": _confidence(sides["score"]),
+                out.append({"id": PLAY + "move_budget", "play_key": PLAY + "move_budget", "kind": "move_budget", "spend_after": here, "confidence": _confidence(sides["score"]),
                             "moves": [{"from": sides["from"].id, "to": sides["to"].id, "amount": amount, "currency": main}]})
         if partner and partner["new"]:
-            out.append({"id": PLAY + "partner", "play_key": PLAY + "partner", "kind": "partner", "moves": [], "spend_after": spent, "confidence": _confidence(partner["sure"] - SURE["partner"])})
+            out.append({"id": PLAY + "partner", "play_key": PLAY + "partner", "kind": "partner", "moves": [], "spend_after": here, "confidence": _confidence(partner["sure"] - SURE["partner"])})
         return out
 
     async def choose(some: list[dict[str, Any]], learned: bool = True) -> tuple[str, bool]:
@@ -394,32 +409,35 @@ async def investigate_marketing_to_sales(
 
     findings: list[dict[str, Any]] = []
     for c, sign in sides["signs"] if sides else []:
-        records = [c.id, *sorted(d["id"] for d in c.deals)]
+        records = [c.id, *sorted(d["id"] for d in (c.now if sign != "hold" else [d for d in c.deals if d.get("state", "open") == "open"]))]
         if sign == "accepted" and sides:
             to = sides["to"] if sides["to"] is not c else sides["from"]
             per_spend = lambda o: (sum(x.get("conversions") or 0 for x in o.days) + 0.5) / max(sum(x.get("amount") or 0 for x in o.days), 1)  # noqa: E731
             others_rate = sorted(per_spend(o) for o in settled if o is not c)
-            looks = per_spend(c) >= 0.8 * others_rate[len(others_rate) // 2]
+            looks = c.conversions >= 5 and per_spend(c) >= 0.8 * others_rate[len(others_rate) // 2]
             cost = lambda x: f"{money(x.spend, main)} for {count(len(x.now), 'opportunity', 'opportunities')}"  # noqa: E731
             findings.append({"relationship": "conversions_without_sales" if looks else "spend_without_sales", "campaign": c.id, "areas": ["marketing", "sales"], "basis": "observed", "records": records,
                              "text": f"{c.name} spent {cost(c)} {arrived}; {to.name} spent {cost(to)}." + (f" {ads.label} alone makes {c.name} look fine: it counts {c.conversions:,.0f} conversions." if looks else "")})
         elif sign == "fall" and sides:
+            earlier = sum((_at(d) or now) <= now - timedelta(days=RECENT_DAYS) for d in c.now)
             findings.append({"relationship": "recent_fall", "campaign": c.id, "areas": ["marketing", "sales"], "basis": "inferred", "records": records,
-                             "text": f"In the last {RECENT_DAYS} days {c.name}'s clicks converted at about {sides['left_by'][c.id]:.0%} of its usual rate. Most of its {count(len(c.now), 'opportunity', 'opportunities')} {arrived} in the last {WINDOW_DAYS} days came before that, so {crm.label} may not show it yet."})
+                             "text": f"In the last {RECENT_DAYS} days {c.name}'s clicks converted at about {sides['left_by'][c.id]:.0%} of its usual rate."
+                                     + (f" {earlier} of its {count(len(c.now), 'opportunity', 'opportunities')} {arrived} in the last {WINDOW_DAYS} days came before that, so {crm.label} may not show it yet." if 2 * earlier > len(c.now) else "")})
         elif sign == "hold":
             findings.append({"relationship": "weaker_deals", "campaign": c.id, "areas": ["marketing", "sales"], "basis": "inferred", "records": records,
                              "text": f"{c.name}'s open deals look more like the ones you lost before than the other campaigns' do, so its {count(len(c.now), 'opportunity', 'opportunities')} may be worth less than the number suggests."})
     if partner and partner["sure"] >= SURE["partner"]:
         findings.append({"relationship": "partner_growth", "campaign": None, "areas": ["marketing", "sales"], "basis": "observed", "records": partner["records"],
                          "text": f"Opportunities that didn't come from ads ({_listed(partner['names'])}) went from {partner['old']} to {partner['new']}, faster than those from campaigns."})
+    notes = list(text)  # What was left out, or isn't known, whatever is put first.
     goal = None
     if first == "move_budget" and sides:
         c, to = sides["from"], sides["to"]
         amount = next(o for o in offered if o["kind"] == "move_budget")["moves"][0]["amount"]
         if not findings:  # Put first by earlier results alone: what is seen now is said as it is.
-            findings.append({"relationship": None, "campaign": c.id, "areas": ["marketing", "sales"], "basis": "observed", "records": [c.id, *sorted(d["id"] for d in c.deals)],
+            findings.append({"relationship": None, "campaign": c.id, "areas": ["marketing", "sales"], "basis": "observed", "records": [c.id, *sorted(d["id"] for d in c.now)],
                              "text": f"{c.name} spent {money(c.spend, main)} for {count(len(c.now), 'opportunity', 'opportunities')} {arrived}, {to.name} {money(to.spend, main)} for {len(to.now)}. By itself that could be chance."})
-        more = amount * (len(to.now) / max(to.spend, 1) - len(c.now) / max(c.spend, 1))
+        more = amount * sides["more"]  # Above 0, or there would be no move.
         goal = {"metric": f"Opportunities {arrived}", "baseline": total, "target": total + max(1, round(more)), "unit": "opportunities", "days": WINDOW_DAYS}
         text.append(f"Put first: move {money(amount, main)} from {c.name} to {to.name}. Total spend stays the same.")
         text.append(f"A goal you could set: from {total} to {goal['target']} opportunities in {WINDOW_DAYS} days. That is a target, not a forecast.")
@@ -435,4 +453,4 @@ async def investigate_marketing_to_sales(
         text.append(f"A projection, not a promise: won revenue of about {money(projection['value'], projection['currency'])} a week, the average of the last weeks.")
     text.append("These things happened together. That doesn't show that one led to the other.")
     return {"state": "compared", **figures, "options": offered, "first": first, "findings": findings,
-            "models": [detector_line, loss_line, forecast_line, ranker_line], "goal": goal, "text": [*(f["text"] for f in findings), *text]}
+            "models": [detector_line, loss_line, forecast_line, ranker_line], "goal": goal, "notes": notes, "text": [*(f["text"] for f in findings), *text]}

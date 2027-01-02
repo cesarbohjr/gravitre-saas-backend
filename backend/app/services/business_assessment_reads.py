@@ -66,11 +66,11 @@ _UNPAID = {"REFERRALS": "Referrals", "ORGANIC_SEARCH": "Organic search", "SOCIAL
 
 
 def _hubspot_campaign(p: dict[str, Any]) -> dict[str, Any]:
-    """The campaign HubSpot itself recorded. ``paid`` keeps an ad campaign apart from free sources when no ads app here lists it."""
+    """The campaign HubSpot itself recorded. ``free`` only where HubSpot names a source that isn't an ad."""
     source = str(p.get("hs_analytics_source") or "").upper()
     if source in ("PAID_SEARCH", "PAID_SOCIAL"):
-        return {"campaign": p.get("hs_analytics_source_data_1" if source == "PAID_SEARCH" else "hs_analytics_source_data_2") or None, "paid": True}
-    return {"campaign": _UNPAID.get(source), "paid": False}
+        return {"campaign": p.get("hs_analytics_source_data_1" if source == "PAID_SEARCH" else "hs_analytics_source_data_2") or None, "free": False}
+    return {"campaign": _UNPAID.get(source), "free": source in _UNPAID}
 
 
 def _hubspot(d: dict[str, Any]) -> dict[str, Any] | None:
@@ -91,7 +91,7 @@ def _salesforce(d: dict[str, Any]) -> dict[str, Any] | None:
     return {"id": d.get("Id"), "name": d.get("Name"), "amount": number(d.get("Amount")), "currency": _currency(d.get("CurrencyIsoCode")) or "",
             "customer": (d.get("Account") or {}).get("Name"), "state": "open" if not shut else "won" if d.get("IsWon") is True else "lost",
             "due": close, "closed": close if shut else None, "created": moment(d.get("CreatedDate")),
-            "campaign": campaign.get("Name"), "paid": campaign.get("Type") in {"Advertisement", "Banner Ads"}}
+            "campaign": campaign.get("Name"), "free": campaign.get("Type") in {"Partners", "Referral Program"}}  # Accounts name their own types; any other may have cost money.
 
 
 def _pipedrive(d: dict[str, Any]) -> dict[str, Any] | None:
@@ -99,7 +99,7 @@ def _pipedrive(d: dict[str, Any]) -> dict[str, Any] | None:
     if state not in {"open", "won", "lost"}:
         return NOT_COUNTED if state == "deleted" else None
     return {"id": str(d.get("id")), "name": d.get("title"), "amount": number(d.get("value")), "currency": _currency(d.get("currency")) or "",
-            "customer": d.get("org_name"), "state": state, "due": moment(d.get("expected_close_date")), "created": moment(d.get("add_time")), "campaign": None, "paid": False,
+            "customer": d.get("org_name"), "state": state, "due": moment(d.get("expected_close_date")), "created": moment(d.get("add_time")), "campaign": None, "free": False,
             "closed": moment(d.get("won_time") or d.get("lost_time") or d.get("close_time"))}
 
 

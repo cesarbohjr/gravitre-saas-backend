@@ -69,7 +69,7 @@ class RecommendationQualityEngine:
     ) -> list[dict[str, Any]]:
         dept_summary = (
             await self._outcomes.get_department_outcome_summary(org_id, department)
-            if department and learns
+            if department and learns and not proven_only
             else {"status": "insufficient_data"}
         )
         dept_score = float(dept_summary.get("score") or 0.0) if dept_summary.get("status") == "ok" else 0.5
