@@ -6471,4 +6471,6 @@ Status: IMPLEMENTED and TESTED on synthetic data. Device and release checks are 
 - **Chrome package.** The same source now always gives the same file. The store steps now update the existing listing instead of describing a first one.
 - **Founder's checklist:** `docs/delivery/CLIENT_DISTRIBUTION_HANDOFF.md`: accounts, costs, signing choices, release order, going back, checks on real devices, and what each store will ask. Android Auto has no category for an assistant today; CarPlay needs Apple's permission first.
 
+Code review 269 held this on a permission check that could not fail, on release and go-back steps that the release workflow and the download page contradict, and on three store statements; they were corrected.
+
 Status: PREPARED. Signing, store submission, real installation and device checks are separate and NOT RUN.

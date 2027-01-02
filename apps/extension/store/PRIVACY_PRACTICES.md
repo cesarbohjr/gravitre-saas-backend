@@ -20,6 +20,7 @@ Use your Gravitre workspace beside the page you're on: ask questions, decide on 
 | `outlook.office.com` / `outlook.live.com` / `outlook.office365.com` | Same for Outlook web |
 | `*.lightning.force.com` / `*.salesforce.com` / `*.force.com` | Salesforce web page context |
 | `app.slack.com` | Slack web page context |
+| `https://*/*` (optional) | Never asked at install. When the user turns Gravitre on for another site, Chrome asks for that one site only |
 | `gravitre.app` / API hosts | Auth handoff + API calls to Gravitre backend |
 
 **Not used:** `debugger`, `<all_urls>`, webRequest blocking, remote code.

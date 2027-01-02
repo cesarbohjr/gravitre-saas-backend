@@ -50,12 +50,12 @@ A signed app doesn't yet update itself: it tells people a new version is out and
 ## Releasing, in order, once approved
 
 1. **Website first**, because the new Chrome version uses addresses the live website doesn't have yet.
-2. **Desktop.** Add the signing secrets named in `docs/desktop/SIGNING_AND_LATENCY.md`, then merge to `main`. That publishes 0.5.0 by itself once all four builds pass. Then update `apps/web/public/desktop/latest.json` to 0.5.0, with `signed` true only if it is. Installed apps read that file to learn about a new version, so nobody is told until it changes.
+2. **Desktop.** **Any merge to `main` that touches the desktop app publishes 0.5.0 by itself once all four builds pass, signed or not.** So signing comes first: you add the secrets named in `docs/desktop/SIGNING_AND_LATENCY.md`, and an engineer connects them in `.github/workflows/desktop-tauri.yml` and the Windows settings, which isn't done. The download page offers the new version as soon as it is published. Then update `apps/web/public/desktop/latest.json` to 0.5.0, with `signed` true only if it is. Installed apps read that file to learn about a new version, so they say nothing until it changes.
 3. **Chrome.** Steps in `apps/extension/store/SUBMISSION_CHECKLIST.md`.
 4. **Android.** Upload the signed bundle to Play's internal test, install it from there on a phone, then ask for review. Turn on Play App Signing.
 5. **iPhone.** Upload to TestFlight, test on a phone, then ask for review.
 
-To go back: for the desktop, set `latest.json` to the earlier version and keep its release published. Chrome and both phone stores can't return to an old file; upload the old code under a higher number.
+To go back: for the desktop, turn the bad release on GitHub back into a draft, which takes it off the download page, and set `latest.json` to the earlier version, which stops the notice in installed apps. Chrome and both phone stores can't return to an old file; upload the old code under a higher number.
 
 ## Checks on real devices, after release
 

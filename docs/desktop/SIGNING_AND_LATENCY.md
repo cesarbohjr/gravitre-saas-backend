@@ -40,7 +40,7 @@ Published `desktop-v0.1.0` assets:
 | `Gravitre_0.1.0_x64.dmg` + `Gravitre_x64.app.tar.gz` | yes |
 | `Gravitre_0.1.0_aarch64.dmg` + `Gravitre_aarch64.app.tar.gz` | **yes** (confirmed on publish) |
 
-Marketing `apps/web/public/desktop/latest.json` points at these real filenames on tag `desktop-v0.1.0`. Download UI states unsigned + SmartScreen/Gatekeeper steps.
+At that release `apps/web/public/desktop/latest.json` pointed at these files; it has moved on with later releases. Download UI states unsigned + SmartScreen/Gatekeeper steps.
 
 ## Code signing — follow-up milestone (not blocking v0.1.0)
 

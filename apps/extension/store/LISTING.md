@@ -24,7 +24,7 @@ Note: Chrome Web Store **Dev Console** URLs (`chrome.google.com/webstore/devcons
 Gravitre in your browser, beside the page you're on.
 
 - **Ask** about the page or your business, by typing or by voice, and see which sources an answer used
-- **Approve or reject** what your agents propose. Nothing is changed in your apps before you do
+- **Approve or reject** what your agents propose. Changes to your apps wait for approval unless your workspace's own rules allow them
 - **Follow** running work and your business briefing
 - **Look up** the person or company on LinkedIn, Gmail, Outlook, Salesforce and Slack; on other sites only after you allow it
 - Same account, workspace and permissions as gravitre.app
