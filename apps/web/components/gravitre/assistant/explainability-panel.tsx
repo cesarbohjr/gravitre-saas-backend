@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { Info } from "lucide-react"
-import { CitationName, citationsOf } from "@/components/gravitre/assistant/assistant-source-links"
+import { CitationName, citationsOf, foundAs } from "@/components/gravitre/assistant/assistant-source-links"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { DecisionTransparencyCard } from "@/components/intelligence/decision-transparency-card"
 import { OptimizationVisibilityPanel } from "@/components/intelligence/optimization-visibility-panel"
@@ -101,7 +101,7 @@ export function ExplainabilityPanel({
   const tools = toolInvocations.filter((invocation) => invocation.state === "result")
   // Evidence arrives as names only. One is shown when what it names was found by this answer's searches, so that it opens.
   const found = citationsOf(tools)
-  const evidence = (explanation?.evidence ?? []).flatMap((row) => found.find((c) => !c.background && c.title === row.label) ?? [])
+  const evidence = [...new Set((explanation?.evidence ?? []).map((row) => row.label))].flatMap((label) => foundAs(found, label) ?? [])
   const hasSources = Boolean(contextSources && (contextSources.used.length || contextSources.skipped.length))
   if (!summary && !envelope && tools.length === 0 && !hasSources) return null
 

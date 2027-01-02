@@ -36,17 +36,8 @@ def generate_answer_explanation(
 
     parts: list[str] = []
     if titles:
-        if len(titles) == 1:
-            parts.append(f"This answer drew primarily on {titles[0]}.")
-        else:
-            parts.append(
-                f"This answer drew on {len(titles)} internal sources, including {titles[0]} "
-                f"and {titles[1] if len(titles) > 1 else 'other documents'}."
-            )
-        top = max(sources_used, key=lambda row: float(row.get("score") or 0.0), default=None)
-        if top and float(top.get("score") or 0.0) >= 0.5:
-            top_label = top.get("source") or top.get("title") or "one source"
-            parts.append(f"{top_label} matched most strongly to your question.")
+        # Counted, not named: a sentence can't open a source, and the answer's own list can.
+        parts.append(f"This answer drew on {len(titles)} internal source{'s' if len(titles) != 1 else ''}.")
     if tool_counts:
         top_tool, count = tool_counts.most_common(1)[0]
         parts.append(f"Live data came from {top_tool} ({count} call{'s' if count != 1 else ''}).")

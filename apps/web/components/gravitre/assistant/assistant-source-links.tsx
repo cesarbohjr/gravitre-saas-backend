@@ -23,7 +23,7 @@ function connectorNeedsAuth(result: unknown): boolean {
   })
 }
 
-export type Citation = { title: string; href: string; snippet?: string; passage?: string; background?: boolean; match?: number }
+export type Citation = { title: string; href: string; snippet?: string; passage?: string; background?: boolean; match?: number; passages?: string[]; texts?: string[] }
 
 /** Not something to open: what Gravitre already knew. Each kind is named once. */
 const BACKGROUND = new Set(["memory", "graph", "glossary"])
@@ -103,9 +103,25 @@ export function citationsOf(invocations: ToolInvocation[]): Citation[] {
   return invocations.flatMap((i) => (i.state === "result" && ["searchKnowledgeBase", "searchWeb", "web_search"].includes(i.toolName) ? knowledgeCitations(i.result) : []))
 }
 
+/** What was found under this name, all of it: two passages of one document, or two documents, can share a name. */
+export function foundAs(found: Citation[], name: string | null | undefined): Citation | null {
+  const same = found.filter((c) => !c.background && c.title === name)
+  if (same.length < 2) return same[0] ?? null
+  const passages = [...new Set(same.flatMap((c) => c.passage ?? []))]
+  const texts = [...new Set(same.flatMap((c) => (!c.passage && opensHere(c) ? c.snippet! : [])))]
+  const pages = new Set(same.map((c) => c.href))
+  return { ...same[0], href: pages.size === 1 ? same[0].href : "", passages, texts }
+}
+
 /** A source's name, opening at what the answer read of it. What Gravitre already knew is named by its kind and opens nothing. */
 export function CitationName({ citation }: { citation: Citation }) {
-  return citation.passage ? (
+  return citation.passages?.length || citation.texts?.length ? (
+    <>
+      {citation.passages?.length ? <CitedPassage name={citation.title} passages={citation.passages} /> : null}
+      {citation.passages?.length && citation.texts?.length ? " · " : null}
+      {citation.texts?.length ? <CitedPassage name={citation.title} texts={citation.texts} url={citation.href || undefined} /> : null}
+    </>
+  ) : citation.passage ? (
     <CitedPassage name={citation.title} passages={[citation.passage]} />
   ) : opensHere(citation) ? (
     <CitedPassage name={citation.title} texts={[citation.snippet!]} url={citation.href || undefined} />

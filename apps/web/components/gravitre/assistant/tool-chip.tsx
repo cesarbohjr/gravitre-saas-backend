@@ -98,12 +98,14 @@ function renderToolDetails(toolName: string, result: unknown) {
         </div>
       )
     }
+    const found = citationsOf([{ toolCallId: "", toolName, state: "result", result }])
+    if (!found.length) return <p className="text-muted-foreground">Nothing it found can be opened.</p>
     return (
       <ul className="space-y-1.5">
-        {citationsOf([{ toolCallId: "", toolName, state: "result", result }]).map((found, i) => (
+        {found.map((one, i) => (
           <li key={i} className="text-foreground/90">
-            • <CitationName citation={found} />
-            {found.background ? null : ` — ${Math.round((found.match || 0) * 100)}% match`}
+            • <CitationName citation={one} />
+            {one.background ? null : ` — ${Math.round((one.match || 0) * 100)}% match`}
           </li>
         ))}
       </ul>

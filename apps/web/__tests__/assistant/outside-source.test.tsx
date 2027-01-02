@@ -81,3 +81,19 @@ it("every source named in Why this answer opens, and one the searches didn't fin
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>("li button")].find((b) => b.textContent === "Market report")!.click())
   expect([...document.querySelectorAll('[role="dialog"] blockquote')].at(-1)?.textContent).toBe("Prices rose 4%.")
 })
+
+it("sources that share a name open at every passage found under it, not only the first", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const result = { results: [{ title: "Notes", snippet: "First words." }, { title: "Notes", snippet: "Other words." }, { title: "Plan", passageId: "a1" }, { title: "Plan", passageId: "b7" }] }
+  const evidence = ["Notes", "Notes", "Plan", "Plan"].map((label) => ({ label, kind: "rag" }))
+  const invocation = { toolCallId: "1", toolName: "searchKnowledgeBase", state: "result", result } as never
+  await act(async () => createRoot(host).render(<ExplainabilityPanel explanation={{ summary: "S.", evidence }} toolInvocations={[invocation]} />))
+  await act(async () => host.querySelector<HTMLButtonElement>("#why-this-answer")!.click())
+  const names = [...host.querySelectorAll<HTMLButtonElement>('ul[aria-label="Evidence"] button')]
+  expect(names.map((b) => b.textContent)).toEqual(["Notes", "Plan"])
+  await act(async () => names[0].click())
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)!
+  expect(dialog.querySelector("blockquote")?.textContent).toBe("First words.")
+  await act(async () => [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Passage used 2")!.click())
+  expect(dialog.querySelector("blockquote")?.textContent).toBe("Other words.")
+})

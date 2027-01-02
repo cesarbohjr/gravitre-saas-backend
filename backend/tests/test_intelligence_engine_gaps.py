@@ -210,7 +210,9 @@ def test_why_this_answer_summary_is_audit_readable_not_raw_cot():
         ],
         reasoning_trace=[{"toolName": "searchKnowledgeBase"}],
     )
-    assert "HubSpot" in explanation
+    # How many, not which: the sentence can't open a source, so the answer's own list names them.
+    assert "drew on 2 internal sources" in explanation and "searchKnowledgeBase" in explanation
+    assert "HubSpot" not in explanation and "playbook" not in explanation
     assert "chain" not in explanation.lower()
     assert "thought" not in explanation.lower()
 

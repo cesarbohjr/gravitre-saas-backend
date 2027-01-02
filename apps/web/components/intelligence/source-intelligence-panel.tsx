@@ -1,7 +1,7 @@
 "use client"
 
 import { Database } from "@phosphor-icons/react"
-import { CitationName, type Citation } from "@/components/gravitre/assistant/assistant-source-links"
+import { CitationName, foundAs, type Citation } from "@/components/gravitre/assistant/assistant-source-links"
 import { kindLabel } from "@/components/gravitre/assistant/research-cascade-types"
 import { readString } from "@/lib/intelligence/helpers"
 import type { DecisionTransparencyEnvelope } from "@/lib/intelligence/visibility-types"
@@ -43,7 +43,7 @@ export function SourceIntelligencePanel({
           const name = readString(row.name || row.label, "")
           const type = readString(row.type || row.kind, "document")
           const kind = type === "rag" ? "Document" : kindLabel(type)
-          const citation = found.find((c) => !c.background && c.title === name)
+          const citation = foundAs(found, name)
           const score = row.score ?? row.relevance
           const freshness = row.freshness_score
           return (
