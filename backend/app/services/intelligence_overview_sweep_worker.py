@@ -147,12 +147,23 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
         compared = _uncompared()
     renewals = _renewals(client, settings, org_id, readings, connected, now)
     deliveries = _deliveries(client, settings, org_id, readings, now)
+    _count_goals(client, org_id, readings, now)
     try:
         return assess(readings, now=now, not_supported=not_supported, compared=compared, renewals=renewals, deliveries=deliveries)
     except Exception as exc:  # noqa: BLE001 — nor must showing any of them.
         logger.warning("briefing parts failed error=%s", type(exc).__name__)
     return assess(readings, now=now, not_supported=not_supported, compared=compared and _uncompared(), renewals=renewals and _not_worked_out(),
                   deliveries=deliveries and _deliveries_unknown())
+
+
+def _count_goals(client: Any, org_id: str, readings: list[Any], now: datetime) -> None:
+    """Goals made from an earlier briefing, counted again. When that fails, what was counted before still stands."""
+    from app.services.briefing_goals import count_goals
+
+    try:
+        count_goals(client, org_id, readings, now)
+    except Exception as exc:  # noqa: BLE001 — neither must this.
+        logger.warning("goal count failed error=%s", type(exc).__name__)
 
 
 def _uncompared() -> dict[str, Any]:

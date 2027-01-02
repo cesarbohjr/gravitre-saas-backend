@@ -14,15 +14,15 @@ from app.services.business_assessment_reads import _stripe, _subscription
 
 DUE_DAYS = 30
 OLD_TICKET_DAYS = 7
-SETTLED_DAYS = 3  # After a renewal date, for the payment to be taken or to fail.
+SETTLED_DAYS = 7  # After a renewal date, for the payment to be taken or to fail. Until then only a paid invoice shows it came.
 DEFINITION = {
     "version": 1, "unit": "customers", "due_within_days": DUE_DAYS,
     "share": "Customers who renewed, of all that were due. Those pending and those that couldn't be told stay in the count.",
     "source": "Billing alone: each plan's state and period, and its invoices. Support tickets only say who needs a look. As of when it was read for the briefing.",
     "due": "Customers in billing with a paid plan whose current period ends in this window. A customer with several plans counts once. A free trial isn't a renewal.",
-    "renewed": "Every plan that was due is active, its new period began on or after the date it was due, and no invoice since for it, or that names no plan, is open or written off. One paid by invoice needs a paid invoice of its own.",
-    "ended": "A plan that was due has been cancelled or stopped since, and no other plan of the customer began within a week of it.",
-    "pending": "Its date, and the days a payment may take, haven't passed, or its payment hasn't come or is paused.",
+    "renewed": "Every plan that was due is active, or ended at least a week into a new period that was paid for. Its new period began on or after the date it was due, and no invoice since for it, or that names no plan, is open or written off. One paid by invoice needs a paid invoice of its own, and so does any other in the first week.",
+    "ended": "A plan that was due has been cancelled or stopped since, without a paid new period of at least a week, and no other plan of the customer began within a week of it.",
+    "pending": "Its date, and the week a payment may take, haven't passed, or its payment hasn't come or is paused.",
     "unknown": "Billing doesn't have it any more, its date was moved, another plan took its place, or no invoice shows, so it can't be told.",
 }
 RANKER, CHURN = "recommendation_ranker", "churn_risk_scorer"
@@ -61,7 +61,7 @@ def _replaced(plan: dict[str, Any], mine: list[dict[str, Any]]) -> bool:
     return bool(ended) and any(s["id"] != plan["id"] and s["state"] in {"active", "late"} and s["created"] and abs(s["created"] - ended) <= timedelta(days=7) for s in mine)
 
 
-def _paid(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]]) -> str:
+def _paid(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]], now: datetime) -> str:
     """Whether a new period was paid for. An active plan alone doesn't say: an invoice may be open, or taking payment paused.
     An invoice for another plan says nothing here. One that names no plan can only raise a doubt, never prove the payment."""
     new = [b for b in bills if b["created"] and b["created"] >= since - timedelta(days=1) and b["plan"] in (None, plan["id"])]
@@ -69,7 +69,17 @@ def _paid(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]]) ->
         return "pending"
     if any(not b["paid"] for b in new):
         return "unknown"  # Written off isn't paid, though the plan runs on.
-    return "unknown" if plan["invoiced"] and not any(b["plan"] for b in new) else "renewed"
+    if any(b["plan"] for b in new):
+        return "renewed"
+    if now < since + timedelta(days=SETTLED_DAYS):
+        return "pending"  # Its invoice may still be a draft, which isn't read.
+    return "unknown" if plan["invoiced"] else "renewed"
+
+
+def _left_later(plan: dict[str, Any], since: datetime, bills: list[dict[str, Any]], now: datetime) -> bool:
+    """It ended, at least a week into a new period that was paid for. So it did renew, whenever this is asked."""
+    long = plan["began"] and plan["began"] >= since - timedelta(days=1) and plan["ended"] and plan["ended"] >= since + timedelta(days=SETTLED_DAYS)
+    return bool(long) and any(b["plan"] == plan["id"] and b["created"] and b["created"] >= since - timedelta(days=1) for b in bills) and _paid(plan, since, bills, now) == "renewed"
 
 
 def _how_it_went(due: dict[str, Any], plans: dict[tuple[str, str], dict[str, Any]], mine: list[dict[str, Any]], bills: list[dict[str, Any]], now: datetime) -> str:
@@ -80,9 +90,9 @@ def _how_it_went(due: dict[str, Any], plans: dict[tuple[str, str], dict[str, Any
         if plan is None or was is None:
             said.append("unknown")
         elif plan["state"] == "ended":
-            said.append("unknown" if _replaced(plan, mine) else "ended")
+            said.append("renewed" if _left_later(plan, was, bills, now) else "unknown" if _replaced(plan, mine) else "ended")
         elif plan["state"] == "active" and plan["began"] and plan["began"] >= was - timedelta(days=1):
-            said.append(_paid(plan, was, bills))
+            said.append(_paid(plan, was, bills, now))
         elif plan["state"] == "late" or now < was + timedelta(days=SETTLED_DAYS):
             said.append("pending")
         else:
@@ -104,6 +114,17 @@ def one_renewal(raw: dict[str, Any], others: list[dict[str, Any]], invoices: lis
     return {"state": "after_due" if followed_up and followed_up >= due else state, "open": still}
 
 
+def how_listed(readings: list[Reading], listed: list[dict[str, Any]], now: datetime) -> list[str]:
+    """How each customer of an older list went. All of billing has to have been read."""
+    plans, bills = [r for r in readings if r.kind == "subscriptions"], {}
+    for r in readings:
+        for i in (r.rows or []) if r.kind == "invoices" else []:
+            if i.get("customer_id"):
+                bills.setdefault((str(r.connector), i["customer_id"]), []).append(i)
+    accounts, now_plans = _accounts(plans), {(str(r.connector), s["id"]): s for r in plans for s in r.rows or []}
+    return [_how_it_went(d, now_plans, accounts.get((d["connector"], d["id"]), []), bills.get((d["connector"], d["id"]), []), now) for d in listed]
+
+
 def _tally(some: list[str]) -> dict[str, int]:
     return {k: some.count(k) for k in ("renewed", "ended", "pending", "unknown")} | {"total": len(some)}
 
@@ -119,9 +140,9 @@ def _last_days(accounts: dict[tuple[str, str], list[dict[str, Any]]], bills: dic
             if s["state"] == "ended" and s["ended"] and s["ended"] > since:
                 # It was due if its time ran out, or had just started again. One stopped long before its date wasn't.
                 if turned or (until and since < until <= now and not s["trial"]):
-                    said.append("unknown" if _replaced(s, plans) else "ended")
+                    said.append("renewed" if turned and _left_later(s, began, bills.get(who, []), now) else "unknown" if _replaced(s, plans) else "ended")
             elif s["state"] in {"active", "late"} and turned:
-                said.append(_paid(s, began, bills.get(who, [])) if s["state"] == "active" else "pending")
+                said.append(_paid(s, began, bills.get(who, []), now) if s["state"] == "active" else "pending")
         if said:
             went.append(next((x for x in ("ended", "unknown", "pending") if x in said), "renewed"))
     return {**_tally(went), "from": since.isoformat(), "to": now.isoformat(), "how": "billing"}
@@ -130,6 +151,11 @@ def _last_days(accounts: dict[tuple[str, str], list[dict[str, Any]]], bills: dic
 def stopped(why: list[str]) -> dict[str, Any]:
     return {"state": "couldnt_check", "definition": DEFINITION, "due": [], "at_risk": 0, "last": None, "options": [], "first": None, "goal": None, "text": why,
             "models": [{"name": n, "state": "skipped", "why": "There was nothing to compare, so it wasn't asked.", "changed": False} for n in (CHURN, RANKER)]}
+
+
+def results_told(ranked: list[dict[str, Any]], words: dict[str, str]) -> str:
+    """The numbers behind it: 1 of 5 renewed after a follow-up."""
+    return "".join(f" {done['worked']} of {done['checked']} {words[o['kind']]}." for o in ranked if (done := o.get("past_results")) and o["kind"] in words)
 
 
 def _options(risky: list[dict[str, Any]], connected: set[str]) -> list[dict[str, Any]]:
@@ -222,8 +248,7 @@ async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id
     if not partly:  # Counted in part, customers who renewed would look gone.
         # An account removed or connected again since can't say how its customers went.
         if listed := [d for d in (earlier or {}).get("due") or [] if d["connector"] in {str(r.connector) for r in plans}]:
-            now_plans = {(str(r.connector), s["id"]): s for r in plans for s in r.rows or []}
-            last = {**_tally([_how_it_went(d, now_plans, accounts.get((d["connector"], d["id"]), []), bills.get((d["connector"], d["id"]), []), now) for d in listed]), "from": earlier["from"], "to": earlier["to"], "how": "same_customers"}  # type: ignore[index]
+            last = {**_tally(how_listed(readings, listed, now)), "from": earlier["from"], "to": earlier["to"], "how": "same_customers"}  # type: ignore[index]
         else:
             last = _last_days(accounts, bills, now)
         if last["unknown"] == last["total"]:  # None at all, or nobody could be told: a share would be made up.
@@ -246,7 +271,7 @@ async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id
     usual = max(options, key=lambda o: (o["confidence"], o["kind"] == NO_CHANGE))["kind"]
     first = ranked[0]["kind"] if past else usual
     if past:
-        text.append("Earlier results here, checked in billing, had a say in what is put first.")
+        text.append("Earlier results here, checked in billing, had a say in what is put first." + results_told(ranked, {FOLLOW_UP: "renewed after a follow-up", OUTREACH: "renewed after being written to"}))
     models = [{"name": CHURN, "state": "skipped", "changed": False, "why": "It needs how active each customer is and how they answer email, and no app read here says that."},
               {"name": RANKER, "state": "used" if past else "skipped", "changed": past and first != usual,
                "why": "Results of earlier choices here, checked at their source, had a say." if past else "There are too few checked results of earlier choices here, or their use isn't switched on."}]

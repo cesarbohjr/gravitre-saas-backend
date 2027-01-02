@@ -5077,6 +5077,21 @@ export interface RecommendationFeed {
   generatedAt: string
 }
 
+/** A goal made from a business briefing, counted over the list that briefing kept. */
+export interface GoalMeasured {
+  metric: string
+  title: string
+  text: string
+  state: "not_counted" | "under_way" | "recorded" | "reached" | "not_known" | "missed"
+  value: number | null
+  target: number | null
+  total: number
+  from: string
+  to: string
+  counted: string | null
+  before: { value: number; total: number; from: string; to: string } | null
+}
+
 export interface GoalLinkedProgress {
   goalId: string
   basis: "linked_work"
@@ -5121,6 +5136,7 @@ export const accountIntelligenceApi = {
       apiUrl(`/api/work-objects/${encodeURIComponent(workObjectId)}/dismiss`),
       { reason: reason ?? null },
     ),
+  goalMeasured: (goalId: string) => fetcher<{ measured: GoalMeasured | null }>(apiUrl(`/api/goals/${encodeURIComponent(goalId)}/measured`)),
   goalLinkedProgress: (goalId: string) =>
     fetcher<GoalLinkedProgress>(apiUrl(`/api/goals/${encodeURIComponent(goalId)}/linked-progress`)),
   sourceGovernance: () =>

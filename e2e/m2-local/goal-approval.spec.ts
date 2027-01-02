@@ -17,9 +17,11 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
 // control, doesn't), then uses those same pages. What they show is recorded; the journey decides what is right.
 // "cited": a member asks Chat, opens the answer's sources and clicks the document. What opens is recorded.
 // "briefing": the owner has the business read, follows it, opens the briefing and takes its advice to the goal form; a member is told who it is for.
+// "advice": the owner makes the briefing's advice on late orders a goal, then asks for the first order's earlier date. "counted": what the goal's page says to them
+// and to another member.
 type Person = { email: string; password: string }
 type Input = {
-  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited" | "briefing"; run: string; goal: string; org: string; orgName: string; statement: string
+  phase: "approve" | "waiting" | "readback" | "reject" | "rejected" | "member" | "outcome" | "cancel" | "run" | "retry" | "outsider" | "customer" | "cited" | "briefing" | "advice" | "counted"; run: string; goal: string; org: string; orgName: string; statement: string
   change: "removed" | "viewer" | "none"; ask: string; source?: string; scope?: string | null; start: string; out: string; reviewer: Person; requester: Person
   useful?: string; provider?: string; outsider?: Person; ownGoal?: string; ownOrg?: { id: string; name: string }; otherOrg?: { id: string; name: string }
 }
@@ -381,6 +383,47 @@ test("open the passage an answer came from", async ({ page }) => {
   await expect(dialog.locator("blockquote")).toHaveCount(0)
   await expect(page.getByRole("button", { name }).first()).toBeVisible() // The Sources are still open.
   write({ said, list, ...shown, chatWas, chatIs: await chat.getAttribute("data-gravitre-ai-shell-mode") })
+})
+
+test("make the advice a goal, then start what it suggests", async ({ page }) => {
+  test.skip(input.phase !== "advice")
+  await signIn(page, input.requester)
+  await page.goto("/intelligence/briefing")
+  const main = page.getByRole("main")
+  await main.getByRole("button", { name: "Make this a goal" }).first().click({ timeout: 180_000 })
+  await expect(page.locator("#goal-objective")).not.toHaveValue("")
+  const saved = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/goals")
+  await page.getByRole("button", { name: "Save draft" }).click()
+  const answer = (await (await saved).json()) as { goal?: { id: string }; id?: string }
+  const goal = answer.goal?.id ?? answer.id ?? ""
+  await page.goto(`/goals/${goal}`)
+  await expect(main).toContainText("Not counted yet", { timeout: 120_000 })
+  const shown = (await main.innerText()).slice(0, 4000)
+  write({ goal, shown })
+  await page.goto("/intelligence/briefing")
+  await main.getByRole("button", { name: /^Ask to plan order S1 / }).first().click({ timeout: 180_000 })
+  await page.waitForURL(/\/plays\/deliveries_plan_earlier/)
+  const started = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/plays/deliveries_plan_earlier/runs"))
+  await page.getByRole("button", { name: "Run play" }).first().click({ timeout: 120_000 })
+  const run = (await (await started).json()) as { workflowRuns: { runId: string }[] }
+  write({ goal, shown, run: run.workflowRuns[0].runId })
+})
+
+test("what the goal came to", async ({ browser }) => {
+  test.skip(input.phase !== "counted")
+  const seen: string[] = []
+  for (const who of [input.requester, input.reviewer]) {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    await signIn(page, who)
+    await page.goto(`/goals/${input.goal}`)
+    await expect(page.locator("#goal-measured-heading")).toBeVisible({ timeout: 180_000 })
+    await page.getByText("How this is counted").click()
+    seen.push((await page.getByRole("main").innerText()).slice(0, 4000))
+    if (!seen[1]) await page.screenshot({ path: input.out.replace(/json$/, "png"), fullPage: true })
+    await context.close()
+  }
+  write({ seen })
 })
 
 test("read the business, then act on the briefing", async ({ browser }) => {

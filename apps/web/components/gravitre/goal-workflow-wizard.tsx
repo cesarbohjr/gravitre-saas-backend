@@ -100,6 +100,8 @@ export type GoalPrefill = Pick<GoalTemplate, "objective"> & {
   /** Only numbers read from the workspace's own records. The person can change them before saving. */
   start?: number
   target?: number
+  /** The business briefing and the finding it came from. What is counted is read from there, whatever is edited here. */
+  briefing?: { id: string; finding: string }
 }
 
 // Department scenes shared with the agents roster (Workspace design).
@@ -164,6 +166,8 @@ export function GoalWorkflowWizard({
   const [error, setError] = useState<string | null>(null)
   const [goalId, setGoalId] = useState<string | null>(null)
   const persistedId = useRef<string | null>(null)
+  /** Gravitre said this goal can't be counted from its briefing. It can still be saved and planned. */
+  const uncounted = useRef(false)
   const lock = useRef(false)
   // One request id per proposal body, so a retry finishes the saved draft (Core CH-70).
   const draftAttempt = useRef<GoalDraftAttempt | null>(null)
@@ -217,6 +221,7 @@ export function GoalWorkflowWizard({
       setError(null)
       setGoalId(g?.id ?? null)
       persistedId.current = g?.id ?? null
+      uncounted.current = false
     }
     wasOpen.current = open
   }, [open, initialGoal, template])
@@ -296,6 +301,24 @@ export function GoalWorkflowWizard({
     persistedId.current = saved
     setGoalId(saved)
     onGoalSaved?.()
+    // Kept apart from the goal, so that editing it can't change what it's counted over. Asking again for the same one changes nothing.
+    if (!initialGoal && template?.briefing && !uncounted.current) {
+      const tied = await apiFetch(`/api/goals/${saved}/measured`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        workspaceScope: writeScope(),
+        body: JSON.stringify({ briefingId: template.briefing.id, finding: template.briefing.finding }),
+      })
+      if (!tied.ok) {
+        const why = ((await tied.json().catch(() => null)) as { detail?: unknown } | null)?.detail
+        uncounted.current = tied.status === 409
+        throw new Error(
+          tied.status === 409 && typeof why === "string"
+            ? `Your goal is saved as a draft, but it won't be counted from the briefing. ${why} You can carry on without the count.`
+            : "Your goal is saved as a draft, but it isn't tied to its briefing yet. Save again to finish.",
+        )
+      }
+    }
     return saved
   }
   async function run(kind: "save" | "plan") {

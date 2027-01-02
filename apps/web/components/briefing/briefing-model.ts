@@ -118,6 +118,8 @@ export type Story = {
   order: string
   reason: string | null
   goal: BusinessRecommendation["goal"]
+  /** The briefing it is in, so a goal made from it is counted over the same records. */
+  briefing: string | null
   /** The page that asks for approval of what this suggests, or why it isn't offered now. */
   start: { path: string; label: string } | { waiting: string } | null
   area: string
@@ -258,6 +260,7 @@ function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story
     order: f.records_order ?? "The records",
     reason: advice?.why_this_place ?? null,
     goal: advice?.goal ?? null,
+    briefing: briefing.sweep_id ?? null,
     start: startOf(advice?.start, briefing.sweep_id),
     area: advice?.area ?? f.areas[0] ?? "",
   }

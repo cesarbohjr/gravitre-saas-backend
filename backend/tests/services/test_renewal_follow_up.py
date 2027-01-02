@@ -250,11 +250,15 @@ def test_two_crms_or_none_are_not_asked():
         assert worker._company_finder(None, SimpleNamespace(), ORG, apps) is None
 
 
+PAID = {**bill(1, "cus_1", 16, "paid"), "amount_remaining": 0, "subscription": "sub_1"}
+
+
 @pytest.mark.parametrize("now_, bills, when, said", [
-    (plan(1, 5), [], -1, ("pending", True)), (plan(1, 9), [], -1, ("pending", False)), (plan(1, 370, began=5), [], 9, ("renewed", False)),
+    (plan(1, 5), [], -1, ("pending", True)), (plan(1, 9), [], -1, ("pending", False)), (plan(1, 370, began=5), [], 11, ("pending", False)), (plan(1, 370, began=5), [], 13, ("renewed", False)),
+    (plan(1, 370, began=5), [PAID], 6, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(36)), [PAID], 40, ("renewed", False)), (plan(1, 36, "canceled", began=5, ended_at=at(11)), [PAID], 40, ("ended", False)),
     (plan(1, 370, began=5), [bill(1, "cus_1", 16)], 9, ("pending", False)), (plan(1, 5, "canceled", ended_at=at(5)), [], 9, ("ended", False)),
-    (plan(1, 40, began=-25), [], 9, ("unknown", False)),
-], ids=["still-to-come", "date-moved", "renewed", "not-paid", "ended", "moved-and-past"])
+    (plan(1, 40, began=-25), [], 13, ("unknown", False)),
+], ids=["still-to-come", "date-moved", "payment-not-known-yet", "renewed", "paid", "left-later", "left-within-a-week", "not-paid", "ended", "moved-and-past"])
 def test_one_renewal_is_told_as_the_briefing_tells_it(now_, bills, when, said):
     told = one_renewal(now_, [now_], bills, due=THEN + timedelta(days=5), now=THEN + timedelta(days=when), followed_up=THEN)
     assert (told["state"], told["open"]) == said

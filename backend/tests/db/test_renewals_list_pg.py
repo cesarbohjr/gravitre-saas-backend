@@ -48,7 +48,7 @@ def test_a_later_briefing_counts_the_customers_an_earlier_one_listed(pg, connect
     monkeypatch.setattr("app.services.recommendation_quality_engine.RecommendationQualityEngine", Ranker)
     look = lambda: worker._renewals(db, SimpleNamespace(), ORG, readings, [{"id": "c", "vendor": "stripe", "executable": True}], NOW)["last"]  # noqa: E731
     assert look()["how"] == "billing"  # None of those is this workspace's finished list with its dates gone by.
-    kept(35, "mine")
-    assert look() == {"renewed": 1, "ended": 0, "pending": 0, "unknown": 0, "total": 1, "from": ago(35), "to": ago(5), "how": "same_customers"}
+    kept(38, "mine")
+    assert look() == {"renewed": 1, "ended": 0, "pending": 0, "unknown": 0, "total": 1, "from": ago(38), "to": ago(8), "how": "same_customers"}
     db.table("intelligence_overview_sweeps").insert({"org_id": ORG, "status": "completed", "created_at": ago(33), "results": {"briefing": {"deliveries": {"due": ["an order"]}}}}).execute()
     assert [r["deliveries"] for r in worker._kept_lists(db, ORG, "deliveries", NOW, 45) if r["deliveries"]] == [{"due": ["an order"]}]

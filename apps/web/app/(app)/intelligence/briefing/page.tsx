@@ -43,7 +43,7 @@ function Briefing() {
 
   const toGoal = (story: Story) => {
     if (!story.goal) return
-    suggestGoal({ objective: `${story.goal.text} within ${story.goal.days} days`, area: story.area, metric: story.goal.metric, start: story.goal.baseline, target: story.goal.target })
+    suggestGoal({ objective: `${story.goal.text} within ${story.goal.days} days`, area: story.area, metric: story.goal.metric, start: story.goal.baseline, target: story.goal.target, briefing: story.briefing ? { id: story.briefing, finding: story.id } : undefined })
     router.push("/goals")
   }
   // The other apps send a person here to make a Goal from one finding.

@@ -406,6 +406,39 @@ describe("New goal flow", () => {
     expect(host.querySelector('a[href="/goals/goal-new"]')).not.toBeNull()
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Open workflow builder")).toBe(true)
   })
+  it("ties a goal made from a briefing to it, and says when that didn't work", async () => {
+    const template = { objective: "Send the 5 orders in time", briefing: { id: "b1", finding: "odoo:orders_at_risk" } }
+    const close = vi.fn()
+    state.fetch
+      .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+      .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
+      .mockResolvedValueOnce(response({ measured: null }))
+    render(<GoalWorkflowWizard open onOpenChange={close} template={template} />)
+    await click("Save draft")
+    expect(state.fetch.mock.calls[1][0]).toBe("/api/goals/goal-new/measured")
+    expect(JSON.parse(state.fetch.mock.calls[1][1].body)).toEqual({ briefingId: "b1", finding: "odoo:orders_at_risk" })
+    expect(JSON.parse(state.fetch.mock.calls[0][1].body).successMetrics).not.toHaveProperty("briefing")
+    expect(host.textContent).toContain("isn't tied to its briefing yet")
+    expect(close).not.toHaveBeenCalled()
+    await click("Save draft")
+    expect(state.fetch.mock.calls[2][1].method).toBe("PATCH")
+    expect(state.fetch).toHaveBeenCalledTimes(4)
+    expect(close).toHaveBeenCalledWith(false)
+  })
+  it("lets a goal go on without the count when its briefing can't be used", async () => {
+    const close = vi.fn()
+    state.fetch
+      .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ detail: "This briefing is more than a week old." }) })
+      .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
+    render(<GoalWorkflowWizard open onOpenChange={close} template={{ objective: "Send them", briefing: { id: "b1", finding: "odoo:orders_at_risk" } }} />)
+    await click("Save draft")
+    expect(host.textContent).toContain("This briefing is more than a week old. You can carry on without the count.")
+    await click("Save draft")
+    expect(state.fetch).toHaveBeenCalledTimes(3)
+    expect(close).toHaveBeenCalledWith(false)
+  })
   it("continues setup on a saved goal with PATCH and keeps its contract", async () => {
     state.fetch.mockResolvedValueOnce(response({ goal: { id: "g1" } }))
     render(

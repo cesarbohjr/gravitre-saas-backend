@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from app.services.business_assessment import Reading, count, moment
-from app.services.renewals import last_list
+from app.services.renewals import last_list, results_told
 
 DUE_DAYS = 30
 SHORT_DAYS = 7  # Waiting for stock this close to its date is a sign. Further off it's usual.
@@ -70,7 +70,7 @@ def _how_it_went(order: dict[str, Any] | None, promised: datetime, *, was_late: 
         return "late"
     if not gone or order["left"] == "none":
         return "unknown"  # What the order says and what its deliveries say don't agree.
-    if ordered is not None and order["ordered"] < ordered:
+    if ordered is not None and order["ordered"] < ordered - 1e-6:  # Lines that are added up don't always give the same last digit.
         return "unknown"  # Sending less than was promised isn't sending it in time. Whether the customer asked for less can't be seen.
     return "in_time" if order["left"] == "all" else "part"
 
@@ -128,6 +128,25 @@ def sent_in_time(order: dict[str, Any] | None, due: datetime, now: datetime, cha
     return "pending" if went == "late" and order and _still_to_go(order) and now <= due + GRACE else went
 
 
+def already_late(listed: dict[str, Any], at: datetime) -> bool:
+    """Whether the date an order was first listed with had passed at ``at``, so it could no longer leave in time."""
+    known = listed.get("first") or {}
+    due = moment(known.get("due") or listed["due"])
+    return "past" in (listed.get("reasons") or []) or bool(known.get("past")) or bool(due and at > due + GRACE)
+
+
+def how_listed(readings: list[Reading], listed: list[dict[str, Any]], now: datetime) -> list[str]:
+    """How each order of an older list went, by the date and amount it was first listed with. ``pending``: it can still leave in time. All of the app has to have been read."""
+    have = {(str(r.connector), o["id"]): o for r in readings if r.kind == "orders" for o in r.rows or []}
+    out = []
+    for d in listed:
+        known, order = d.get("first") or {}, have.get((d["connector"], d["id"]))
+        due, late = moment(known.get("due") or d["due"]), "past" in (d.get("reasons") or []) or bool(known.get("past"))
+        went = _how_it_went(order, due, was_late=late, ordered=known.get("ordered", d.get("ordered"))) if due else "unknown"
+        out.append("pending" if went == "late" and not late and order and due and _still_to_go(order) and now <= due + GRACE else went)
+    return out
+
+
 def _tally(some: list[str]) -> dict[str, int]:
     return {k: some.count(k) for k in ("in_time", "late", "part", "cancelled", "unknown")} | {"total": len(some), "counted": len(some) - some.count("cancelled")}
 
@@ -182,7 +201,7 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
             was = (first or {}).get((str(r.connector), o["id"])) or {}
             before = moment(was.get("due"))
             moved = bool(before) and o["promised"] > before + GRACE  # type: ignore[operator]
-            cut = was.get("ordered") is not None and o["ordered"] < was["ordered"]
+            cut = was.get("ordered") is not None and o["ordered"] < was["ordered"] - 1e-6
             open_ones = _open(o)
             short = bool(_short(o))
             reasons = [name for name, yes in (
@@ -203,8 +222,7 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
     last = None
     if not partly:  # Counted in part, orders that were sent would look gone.
         if listed := [d for d in (earlier or {}).get("due") or [] if d["connector"] in {str(r.connector) for r in books}]:  # Not of an account removed since.
-            have = {(str(r.connector), o["id"]): o for r in books for o in r.rows or []}
-            went = [_how_it_went(have.get((d["connector"], d["id"])), moment(d["due"]), was_late="past" in d.get("reasons", []), ordered=d.get("ordered")) for d in listed if moment(d["due"])]  # type: ignore[arg-type]
+            went = how_listed(books, [{**d, "first": None} for d in listed], now)  # As they were first listed already.
             last = {**_tally(went), "from": earlier["from"], "to": earlier["to"], "how": "same_orders"}  # type: ignore[index]
         else:
             went = [_how_it_went(o, o["promised"]) for r in books for o in r.rows or [] if now - timedelta(days=DUE_DAYS) <= o["promised"] < now - GRACE and o["left"]]
@@ -231,9 +249,8 @@ def investigate_deliveries(readings: list[Reading], *, now: datetime, earlier: d
     past_results = any(o.get("past_results_used") for o in ranked)
     first = (ranked[0]["kind"] if past_results else usual) if due else None
     if past_results:
-        text.append("Earlier results here, checked in the order system, had a say in what is put first.")
-    past = [d for d in due if "past" in d["reasons"]]
-    ahead = [d for d in due if d not in past]
+        text.append("Earlier results here, checked in the order system, had a say in what is put first." + results_told(ranked, {PLAN_EARLIER: "left in time after being planned earlier"}))
+    ahead = [d for d in due if not already_late(d, now)]  # One promised again after its date had passed is late already.
     goal = {"metric": "Orders sent in time", "baseline": 0, "target": len(ahead), "unit": "orders", "days": (moment(ahead[-1]["due"]) - now).days + 2} if risky and ahead else None  # type: ignore[operator]
     return {"state": "compared" if due else "none_due", "definition": DEFINITION, "from": now.isoformat(), "to": until.isoformat(), "due": due, "at_risk": len(risky), "last": last,
             "options": options, "moves": swaps, "first": first, "goal": goal, "text": text,

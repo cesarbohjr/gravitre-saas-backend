@@ -96,7 +96,7 @@ def test_what_stands_in_the_way_is_matched_only_where_it_is_sure(monkeypatch):
     f = found(brief)["stripe:renewals_at_risk"]
     assert f["title"] == "3 of 7 customers due to renew need a look" and f["detail"] == "1 already set to end, 1 with an overdue invoice or a failed payment, 2 with a ticket open for over 7 days. The first is due January 7."
     assert [r["name"] for r in f["records"]] == ["Company cus_2", "Company cus_3", "Company cus_4"] and f["sources"] == ["Stripe subscriptions", "Stripe", "Zendesk"] and f["areas"] == ["customers", "finance"]
-    assert f["goal"] == {"text": "Renew 6 of the 7 customers due by January 12", "metric": "Customers renewed", "baseline": 0, "target": 6, "unit": "customers", "days": 15, "needs": ["Stripe subscriptions"]}
+    assert f["goal"] == {"text": "Renew 6 of the 7 customers due by January 12", "metric": "Customers renewed", "baseline": 0, "target": 6, "unit": "customers", "days": 19, "needs": ["Stripe subscriptions"]}
     assert any("2 older open tickets couldn't be tied" in x for x in brief["limits"]) and any("how much your customers use your product" in x for x in brief["limits"])
     assert "@" not in json.dumps(brief)  # Addresses are for matching, and aren't kept.
 
@@ -165,6 +165,9 @@ def test_renewed_needs_the_payment_and_ended_needs_an_end(monkeypatch, earlier):
     assert say([by_invoice], [{**new("paid", plan=None), "parent": {"subscription_details": {"subscription": "sub_1"}}}]) == "renewed"  # As newer answers name it.
     assert say([by_invoice], [new("open", -2)]) == "pending" and say([by_invoice], [new("paid")]) == "renewed"
     assert say([by_invoice], [new("void")]) is None and say([by_invoice]) is None  # Nobody could be told.
+    paid = new("paid")
+    assert say([plan(1, 20, "canceled", began=-10, ended_at=at(-2))], [paid]) == "renewed" and say([plan(1, 20, "canceled", began=-10, ended_at=at(-4))], [paid]) == "ended"  # Left after a week of it, or sooner.
+    assert say([plan(1, 20, "canceled", began=-10, ended_at=at(-2))]) == "ended"
     gone = plan(1, -10, "canceled", began=-40, ended_at=at(-10))
     assert say([gone]) == "ended" and say([gone, plan(2, 20, began=-10, customer="cus_1", start_date=at(-10))]) is None  # Moved to another plan.
     assert say([gone, plan(2, 20, began=-10, customer="cus_1", start_date=at(-90))]) == "ended"  # That one was there all along.
@@ -237,9 +240,9 @@ def test_a_removed_app_takes_its_customers_with_it(monkeypatch):
 
 
 def test_the_newest_list_whose_dates_have_passed_is_used():
-    early, later, open_still = kept((-50, [1]), to=-40), kept((-10, [1]), to=-5), kept((5, [1]), to=10)
+    early, later, open_still = kept((-50, [1]), to=-40), kept((-10, [1]), to=-8), kept((5, [1]), to=10)
     other = {**kept((-10, [1]), to=-4), "definition": {**DEFINITION, "version": 0}}
-    rows = [{"renewals": x} for x in (open_still, None, other, {"due": []}, kept((-2, [1]), to=-2), later, early)]
+    rows = [{"renewals": x} for x in (open_still, None, other, {"due": []}, kept((-6, [1]), to=-6), later, early)]
     assert last_list(rows, NOW) is later and last_list([], NOW) is None
 
 
@@ -253,7 +256,7 @@ def test_the_worker_reads_its_own_workspaces_lists_and_a_failure_costs_only_this
             query.lte = lambda key, value: asked.append((name, key, value)) or query
             return query
 
-    row = {"status": "completed", "created_at": (NOW - timedelta(days=35)).isoformat(), "renewals": kept((-10, [1]))}
+    row = {"status": "completed", "created_at": (NOW - timedelta(days=35)).isoformat(), "renewals": kept((-10, [1]), to=-8)}
     monkeypatch.setattr("app.services.recommendation_quality_engine.RecommendationQualityEngine", lambda _s: Ranker())
     mine, theirs = Sweeps(intelligence_overview_sweeps=[{**row, "org_id": ORG}]), Sweeps(intelligence_overview_sweeps=[{**row, "org_id": "another"}])
     assert worker._renewals(mine, SimpleNamespace(), ORG, rows, LINKED, NOW)["last"]["how"] == "same_customers"

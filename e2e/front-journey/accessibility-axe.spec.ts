@@ -88,19 +88,23 @@ const CASES: Case[] = [
  * mid-fade blends text toward the background and reports a contrast the finished page doesn't have. Wait for every
  * finite running animation to finish first; the final colours are then what axe checks. */
 async function settleAnimations(page: Page) {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity))
-        .map((a) => a.finished.catch(() => undefined)),
-    ),
-  )
+  // A card that arrives late starts its own fade after the others ended, so the page has to stay still for a moment.
+  await page.evaluate(async () => {
+    const moving = () =>
+      document.getAnimations().filter((a) => (a.playState === "running" || a.pending) && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity))
+    const until = Date.now() + 15_000
+    for (let still = 0; still < 5; ) {
+      if (Date.now() > until) throw new Error("The page never stopped moving, so its colours can't be measured")
+      const now = moving()
+      await new Promise((done) => setTimeout(done, 100))
+      still = now.length || moving().length ? 0 : still + 1
+    }
+  })
 }
 
 async function axe(page: Page) {
-  await settleAnimations(page)
   await page.addScriptTag({ path: axePath() })
+  await settleAnimations(page)
   return page.evaluate(async (tags) => {
     const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: Array<{ id: string; impact: string | null; help: string; nodes: Array<{ target: unknown[] }> }> }> } }
     const r = await w.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] })
