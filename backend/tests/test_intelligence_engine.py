@@ -234,7 +234,7 @@ async def test_explanation_generator_never_exposes_chain_of_thought():
         {"reasoning_trace": [{"toolName": "knowledge_base"}]},
     )
     assert "chain-of-thought" not in text.lower()
-    assert "Policy Handbook" in text or "internal sources" in text.lower()
+    assert "drew on 1 internal source." in text and "Policy Handbook" not in text  # Counted; the answer's own list names and opens them.
 
 
 def test_explanation_generator_includes_confidence_note_for_predictions():
