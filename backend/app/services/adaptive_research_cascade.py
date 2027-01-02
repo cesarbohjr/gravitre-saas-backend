@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from enum import StrEnum
+from itertools import zip_longest
 from typing import Any
 
 from app.config import Settings
@@ -699,6 +700,14 @@ def build_research_progress_steps(cascade: dict[str, Any]) -> list[str]:
     return steps
 
 
+def _opens_at(row: dict[str, Any]) -> dict[str, Any]:
+    """Where a named source opens: a document's own passage, or the words an outside page or a pack's record gave."""
+    if row.get("document_id") and row.get("id"):
+        return {"passage_id": str(row["id"])}
+    words = str(row.get("said") or row.get("content") or "")[:1200] if row.get("kind") in {"internet", "intelligence_pack"} else ""
+    return {"text": words} if words else {}
+
+
 def enrich_research_cascade(
     cascade: dict[str, Any],
     *,
@@ -713,7 +722,11 @@ def enrich_research_cascade(
     updated["retrieval_score"] = score
     updated["source_count"] = effectiveness.get("source_count")
     updated["confidence_band"] = confidence_band_from_score(numeric_score)
-    updated["top_sources"] = list(effectiveness.get("top_sources") or [])[:6]
+    updated["top_sources"] = [
+        {**named, **_opens_at(row)}
+        for named, row in zip_longest(list(effectiveness.get("top_sources") or [])[:6], list(sources or [])[:6], fillvalue={})
+        if named
+    ]
     updated["source_breakdown"] = build_source_breakdown(sources)
     updated["stage_progress"] = build_cascade_stage_progress(updated)
     updated["progress_steps"] = build_research_progress_steps(updated)

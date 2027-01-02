@@ -4,6 +4,7 @@ import Link from "next/link"
 import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { ProviderLogo } from "@/components/gravitre/provider-logo"
 import type { ToolInvocation } from "@/components/gravitre/assistant/tool-chip"
+import { kindLabel } from "@/components/gravitre/assistant/research-cascade-types"
 import { providerLogoSrc } from "@/lib/provider-registry"
 import { CONTEXT_HELP_HREF, splitSources, type ContextSourceUsed, type ContextSourcesSummary } from "@/lib/context-sources"
 
@@ -22,7 +23,10 @@ function connectorNeedsAuth(result: unknown): boolean {
   })
 }
 
-type Citation = { title: string; href: string; snippet?: string; passage?: string }
+type Citation = { title: string; href: string; snippet?: string; passage?: string; background?: boolean }
+
+/** Not something to open: what Gravitre already knew. Each kind is named once. */
+const BACKGROUND = new Set(["memory", "graph", "glossary"])
 
 function knowledgeCitations(result: unknown): Citation[] {
   if (!result || typeof result !== "object") return []
@@ -45,6 +49,12 @@ function knowledgeCitations(result: unknown): Citation[] {
       url?: string
       snippet?: string
       excerpt?: string
+      kind?: string
+    }
+    if (record.kind && BACKGROUND.has(record.kind)) {
+      const title = record.kind === "glossary" ? "Company definitions" : kindLabel(record.kind)
+      if (!citations.some((c) => c.background && c.title === title)) citations.push({ title, href: "", background: true })
+      continue
     }
     const title = String(record.title || "Source").trim() || "Source"
     const sourceId = String(record.sourceId || "").trim()
@@ -61,7 +71,7 @@ function knowledgeCitations(result: unknown): Citation[] {
       snippet,
     })
   }
-  return citations.slice(0, 5)
+  return citations
 }
 
 function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[] }) {
@@ -82,7 +92,7 @@ function ContextRows({ label, rows }: { label: string; rows: ContextSourceUsed[]
 }
 
 /** A web page or an app's record opens at what the answer read of it. One that came without any text only opens as a page. */
-const opensHere = (c: Citation) => Boolean(c.snippet && !c.href.startsWith("/"))
+const opensHere = (c: Citation) => Boolean(!c.background && c.snippet && !c.href.startsWith("/"))
 
 function CitationRows({ rows }: { rows: Citation[] }) {
   return (
@@ -93,6 +103,8 @@ function CitationRows({ rows }: { rows: Citation[] }) {
             <CitedPassage name={citation.title} passages={[citation.passage]} />
           ) : opensHere(citation) ? (
             <CitedPassage name={citation.title} texts={[citation.snippet!]} url={citation.href || undefined} />
+          ) : citation.background ? (
+            <span className="text-foreground">{citation.title}</span>
           ) : (
             <Link href={citation.href} className="text-foreground underline-offset-2 hover:underline">
               {citation.title}
@@ -211,7 +223,7 @@ export function AssistantSourceLinks({
   const apps = [
     ...new Set([
       ...(split.sources.length ? split.sources : split.alsoUsed).map((row) => (providerLogoSrc(row.kind) ? row.kind : row.kind.split(" ")[0])),
-      ...(citations.length ? [citations.some((c) => c.passage) ? "Document" : "Web"] : []),
+      ...(citations.some((c) => !c.background) ? [citations.some((c) => c.passage) ? "Document" : "Web"] : []),
     ]),
   ].filter(Boolean)
 

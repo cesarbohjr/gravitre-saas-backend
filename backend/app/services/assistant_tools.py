@@ -78,10 +78,10 @@ def knowledge_base_output_from_retrieval(
         # A passage names its document. Its own id isn't a source's, so it is never used as one.
         # Neither is a web result's or a pack's: what it said goes with it, whole, since nothing here can look it up again.
         of_document = bool(item.get("document_id"))
-        outside = item.get("kind") in {"internet", "intelligence_pack"}
-        source_id = str(
-            item.get("source_id") or item.get("sourceId") or (None if of_document or outside else item.get("id")) or ""
-        ).strip()
+        kind = str(item.get("kind") or "")
+        outside = kind in {"internet", "intelligence_pack"}
+        own_id = not of_document and not outside and kind not in {"memory", "graph", "glossary"}
+        source_id = str(item.get("source_id") or item.get("sourceId") or (item.get("id") if own_id else None) or "").strip()
         url = str(item.get("url") or item.get("href") or "").strip() or None
         title = str(item.get("source") or item.get("title") or "Knowledge Source")
         said = item.get("said") or item.get("content") or item.get("snippet") or item.get("excerpt") or ""
@@ -98,6 +98,8 @@ def knowledge_base_output_from_retrieval(
         if source_id:
             result_row["sourceId"] = source_id
             source_row["sourceId"] = source_id
+        if kind:
+            result_row["kind"] = source_row["kind"] = kind  # Says which rows are background, such as a memory.
         passage = str(item.get("chunk_id") or (item.get("id") if of_document else None) or "").strip()
         if passage:
             result_row["passageId"] = source_row["passageId"] = passage

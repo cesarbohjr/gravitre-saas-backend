@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it } from "vitest"
+import { ResearchCascadePanel } from "@/components/gravitre/assistant/research-cascade-panel"
 import { AssistantSourceLinks } from "@/components/gravitre/assistant/assistant-source-links"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -24,4 +25,32 @@ it("a web page or a pack's record found with the documents opens at its words, n
   await press("Invoice 12")
   expect(dialog().querySelector("blockquote")?.textContent).toBe("amount due: 40")
   expect(dialog().querySelector("a")).toBeNull()
+})
+
+it("every source is listed, and a memory is background, not a link", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const documents = Array.from({ length: 8 }, (_, i) => ({ title: `Doc ${i}`, passageId: `p${i}`, snippet: "x" }))
+  const result = { results: [...documents, { title: "Market report", snippet: "4%", url: "https://a.test/1", kind: "internet" }, ...["a", "b"].map((snippet) => ({ title: "agent_memory", snippet, kind: "memory" }))] }
+  await act(async () => createRoot(host).render(<AssistantSourceLinks invocations={[{ toolName: "searchKnowledgeBase", state: "result", result } as never]} />))
+  expect(host.querySelector("summary")?.textContent).toContain("9 sources")
+  expect([...host.querySelectorAll("li button")].at(-1)?.textContent).toBe("Market report")
+  expect(host.textContent?.match(/Agent memory/g)).toHaveLength(1)
+  expect(host.textContent).not.toContain("agent_memory")
+  expect([...host.querySelectorAll("li a")]).toHaveLength(0)
+})
+
+it("a source named in the Research panel opens, and one that can't isn't named", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const top_sources = [
+    { source_name: "Handbook", passage_id: "p1", score: 0.8, source_type: "knowledge" },
+    { source_name: "Market report", text: "Prices rose 4%.", url: "https://a.test/1" },
+    { source_name: "agent_memory", source_type: "memory" },
+    { source_name: "Bad", url: "javascript:alert(1)" },
+  ]
+  await act(async () => createRoot(host).render(<ResearchCascadePanel cascade={{ source_count: 4, source_breakdown: { knowledge: 1, memory: 1 }, top_sources }} />))
+  expect([...host.querySelectorAll("li button")].map((b) => b.textContent)).toEqual(["Handbook", "Market report"])
+  expect(host.querySelectorAll("li")).toHaveLength(2)
+  expect(host.textContent).toContain("Agent memory · 1")
+  await act(async () => host.querySelectorAll<HTMLButtonElement>("li button")[1].click())
+  expect([...document.querySelectorAll('[role="dialog"] blockquote')].at(-1)?.textContent).toBe("Prices rose 4%.")
 })

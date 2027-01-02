@@ -23,6 +23,9 @@ export type ResearchTopSource = {
   score?: number | null
   match_tier?: string | null
   url?: string | null
+  /** Where it opens: a document's passage, or the words it gave. Memory and the like have neither. */
+  passage_id?: string | null
+  text?: string | null
 }
 
 export type ResearchActionSuggestion = {

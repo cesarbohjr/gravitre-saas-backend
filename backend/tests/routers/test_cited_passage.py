@@ -5,9 +5,10 @@ from uuid import uuid4
 
 import pytest
 
-from app.services.adaptive_research_cascade import normalize_internet_results
+from app.services.adaptive_research_cascade import enrich_research_cascade, normalize_internet_results
 from app.services.assistant_tools import knowledge_base_output_from_retrieval
 from app.services.pack_aware_source_selection import normalize_entity_row
+from app.services.retrieval_provenance import summarize_retrieval_effectiveness
 from app.services.context_sources_summary import build_user_context_sources
 from tests.support import document_world as w
 from tests.support.document_world import ADMIN, OF_AGENT, OUTSIDER, PEOPLE, SHARED, SOURCES, WHO, chunk_of, document_of, text_of
@@ -85,6 +86,8 @@ def test_a_document_search_gives_the_passage_and_never_calls_it_a_source():
     assert row["passageId"] == "chunk" and "sourceId" not in row
     row, = knowledge_base_output_from_retrieval([{"id": "src", "source": "Refunds", "content": "x"}])["results"]
     assert row["sourceId"] == "src" and "passageId" not in row
+    row, = knowledge_base_output_from_retrieval([{"id": "memory:m1", "kind": "memory", "source": "agent_memory", "content": "x"}])["results"]
+    assert row["kind"] == "memory" and not {"sourceId", "passageId"} & set(row)
 
 
 def test_a_web_result_or_a_packs_record_found_with_the_documents_keeps_its_words_and_its_own_address():
@@ -105,3 +108,11 @@ def test_what_a_web_page_an_app_or_an_article_said_goes_with_the_answer_and_page
         ("Rates", ["4.5% in May"], "https://a.test/1"), ("Rates", ["5% in June"], "https://a.test/2"), ("FTC", ["Rule one", "Rule two"], None),
         ("Records from your connected tools", ["Acme has 3 deals"], None), ("Conversation and agent memory", None, None)]
     assert all("texts" not in u for u in build_user_context_sources(meta)["used"])
+
+
+def test_the_research_panels_sources_say_where_they_open():
+    web, = normalize_internet_results({"results": [{"title": "Market report", "url": "https://a.test/1", "content": "Prices rose 4%."}]})
+    rows = [{"kind": "knowledge", "id": "p1", "document_id": "d", "title": "Handbook", "content": "x", "score": 0.8}, web, {"kind": "memory", "id": "memory:1", "source": "agent_memory", "content": "private"}]
+    told = enrich_research_cascade({}, retrieval_effectiveness=summarize_retrieval_effectiveness(rows), sources=rows)["top_sources"]
+    assert [(t["source_name"], t.get("passage_id"), t.get("text"), t["url"]) for t in told] == [
+        ("Handbook", "p1", None, None), ("Market report", None, "Prices rose 4%.", "https://a.test/1"), ("agent_memory", None, None, None)]

@@ -2,6 +2,7 @@
 "use client"
 
 import { ShieldAlert } from "lucide-react"
+import { CitedPassage } from "@/components/gravitre/assistant/cited-passage"
 import { cn } from "@/lib/utils"
 import {
   formatConfidenceBand,
@@ -30,6 +31,11 @@ export function ResearchCascadePanel({ cascade, className }: ResearchCascadePane
 
   const breakdown = cascade.source_breakdown ?? {}
   const sourceCount = cascade.source_count ?? cascade.top_sources?.length ?? 0
+  // A source named here opens, as in the answer's own list. Memory and the like only count, in the line above.
+  const named = (cascade.top_sources ?? [])
+    .map((source) => ({ source, url: /^https?:\/\//.test(source.url?.trim() ?? "") ? source.url!.trim() : undefined }))
+    .filter(({ source, url }) => source.passage_id || source.text || url)
+    .slice(0, 4)
   const summaryBits = [
     formatConfidenceBand(cascade.confidence_band),
     sourceCount ? `${sourceCount} source${sourceCount === 1 ? "" : "s"}` : null,
@@ -57,30 +63,26 @@ export function ResearchCascadePanel({ cascade, className }: ResearchCascadePane
             </p>
           ) : null}
 
-          {(cascade.top_sources?.length ?? 0) > 0 ? (
+          {named.length ? (
             <ul className="space-y-1 text-xs text-muted-foreground">
-              {cascade.top_sources!.slice(0, 4).map((source, index) => {
-                const url = source.url?.trim()
-                const isExternal = url?.startsWith("http://") || url?.startsWith("https://")
-                return (
-                  <li key={`${source.source_name}-${index}`} className="truncate">
-                    {isExternal ? (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-foreground underline-offset-2 hover:underline"
-                      >
-                        {source.source_name ?? "Source"}
-                      </a>
-                    ) : (
-                      <span className="text-foreground">{source.source_name ?? "Source"}</span>
-                    )}
-                    {source.score != null ? ` · ${formatRetrievalScore(source.score)}` : ""}
-                    {source.source_type ? ` · ${kindLabel(String(source.source_type))}` : ""}
-                  </li>
-                )
-              })}
+              {named.map(({ source, url }, index) => (
+                <li key={`${source.source_name}-${index}`} className="truncate">
+                  {source.passage_id || source.text ? (
+                    <CitedPassage
+                      name={source.source_name ?? "Source"}
+                      passages={source.passage_id ? [source.passage_id] : undefined}
+                      texts={source.text ? [source.text] : undefined}
+                      url={url}
+                    />
+                  ) : (
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="text-foreground underline-offset-2 hover:underline">
+                      {source.source_name ?? "Source"}
+                    </a>
+                  )}
+                  {source.score != null ? ` · ${formatRetrievalScore(source.score)}` : ""}
+                  {source.source_type ? ` · ${kindLabel(String(source.source_type))}` : ""}
+                </li>
+              ))}
             </ul>
           ) : null}
         </>
