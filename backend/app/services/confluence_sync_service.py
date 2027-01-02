@@ -86,7 +86,8 @@ def get_confluence_sync_status(connector: dict[str, Any]) -> dict[str, Any]:
         "targets": get_confluence_sync_targets(connector),
         "rag_source_id": config.get("confluence_rag_source_id"),
         "department_id": config.get("confluence_department_id"),
-        "readers_only": config.get(AS_IN_CONFLUENCE) is True,
+        # Until spaces are added and nobody chose: how they will start.
+        "readers_only": config.get(AS_IN_CONFLUENCE, not get_confluence_sync_targets(connector)) is True,
         "cloud_id": config.get("cloud_id"),
         "site_name": config.get("site_name"),
         "site_url": config.get("site_url"),
@@ -130,6 +131,8 @@ def set_confluence_sync_config(
                     "key": str(item.get("key") or ""),
                 }
             )
+        if normalized and not config.get("confluence_sync_targets") and AS_IN_CONFLUENCE not in config:
+            config[AS_IN_CONFLUENCE] = True  # Spaces added for the first time stay with who can see them there, until an admin shares them.
         config["confluence_sync_targets"] = normalized
     if department_id is not None:
         if department_id:

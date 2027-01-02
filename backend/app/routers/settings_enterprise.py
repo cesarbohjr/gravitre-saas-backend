@@ -32,6 +32,7 @@ from app.config import Settings, get_settings
 from app.core.db import shared_service_client
 from app.core.ingestion_kill_switch import ingestion_disabled
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.confluence_sync_service import get_confluence_sync_status
 from app.services.data_residency_service import SUPPORTED_REGIONS, get_org_data_region, storage_prefix
 from app.workflows.audit import write_audit_event
 
@@ -390,6 +391,8 @@ def build_knowledge_sync_overview(
                 "syncConfigured": configured,
                 "schedule": schedule_label(refresh) if (refresh := refresh_choice(connector)) != "off" else "No automatic refresh",
                 "refresh": refresh,
+                # Confluence only: every page just for those who can see it there, or its open pages for the whole workspace.
+                "readersOnly": get_confluence_sync_status(connector)["readers_only"] if vendor == "confluence" else None,
                 "docs14d": docs_by_connector.get(cid, 0),
                 "pagesWaiting": pages["waiting"] if pages else 0,
                 "pagesIndexing": pages["running"] if pages else 0,

@@ -62,8 +62,8 @@ SALES: dict = {"sent": [], "record": {"Id": DEAL, "Name": "Acme renewal", "Amoun
                           {"name": "Hold_Reason__c", "label": "Hold reason", "type": "string", "custom": True, "createable": True, "updateable": True},
                           {"name": "Notes__c", "label": "Notes", "type": "string", "custom": True, "createable": True, "updateable": True},
                           {"name": "Score__c", "label": "Score", "type": "double", "custom": True, "createable": False, "updateable": False, "calculated": True}]}
-# A Confluence space: two open pages, and one under a folder that only some people may view, or not. "down": it won't say who may view what.
-WIKI: dict = {"limited": ["f1"], "people": {"someone": ""}, "down": False, "pages": {"1": ["Delivery hours", "Amber parcels are signed for at the desk", None], "2": ["Night shift", "Cobalt lamps stay on overnight", None],
+# A Confluence space: two open pages, and one under a folder that only some people may view, or not. "space": who can see the space. "down": it won't say who may view what.
+WIKI: dict = {"limited": ["f1"], "people": {"someone": ""}, "space": ["someone"], "down": False, "pages": {"1": ["Delivery hours", "Amber parcels are signed for at the desk", None], "2": ["Night shift", "Cobalt lamps stay on overnight", None],
                                                          "3": ["Salary bands", "Indigo bands start at level four", ["folder", "f1"]]}}
 # Two pages and a list of pages in Notion, and solved tickets in Zendesk. "gone": put in the trash there, or deleted.
 NOTION: dict = {"gone": [], "lists": {"d1": ["n2"]}, "pages": {"n1": ["Spring campaign", "Fuchsia banners run for two weeks"], "n2": ["Loading bay", "Ochre trolleys return by the east door"]}}
@@ -240,6 +240,8 @@ class Model(BaseHTTPRequestHandler):
             page = lambda n: {"id": n, "title": WIKI["pages"][n][0], "status": "current", **dict(zip(("parentType", "parentId"), WIKI["pages"][n][2] or (None, None)))}  # noqa: E731
             if at == "api/v2/spaces/S1/pages":
                 return self.reply(200, {"results": [] if trashed else [page(n) for n in WIKI["pages"]]})
+            if at == "api/v2/spaces/S1/permissions":
+                return self.reply(200, {"results": [{"principal": {"type": "user", "id": one}, "operation": {"key": "read", "targetType": "space"}} for one in WIKI["space"]]})
             if asked := re.fullmatch(r"rest/api/content/(\w+)/restriction/byOperation/read", at):
                 found = [{"accountId": one} for one in WIKI["people"]] if asked[1] in WIKI["limited"] else []
                 return self.reply(403, {}) if WIKI["down"] else self.reply(200, {"operation": "read", "restrictions": {"user": {"results": found}, "group": {"results": []}}})

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   byKey: {} as Record<string, unknown>,
   trigger: vi.fn(),
   refresh: vi.fn(),
+  readers: vi.fn(),
   updateInputs: vi.fn(),
 }))
 
@@ -19,7 +20,7 @@ vi.mock("swr", () => ({
   },
 }))
 vi.mock("@/lib/api", () => ({
-  knowledgeSyncApi: { listSyncJobs: vi.fn(), triggerConnectorSync: mocks.trigger, chooseRefresh: mocks.refresh },
+  knowledgeSyncApi: { listSyncJobs: vi.fn(), triggerConnectorSync: mocks.trigger, chooseRefresh: mocks.refresh, chooseReaders: mocks.readers },
   enterpriseApi: {},
 }))
 vi.mock("@/lib/settings-api/enterprise", async (importOriginal) => {
@@ -106,6 +107,35 @@ describe("Enterprise knowledge sync", () => {
       choice.dispatchEvent(new Event("change", { bubbles: true }))
     })
     expect(mocks.refresh).toHaveBeenCalledWith("c1", "24h")
+  })
+
+  it("lets only an owner or admin choose who can see a Confluence source, and asks before sharing it", async () => {
+    const data = overview()
+    data.sources[0] = { ...data.sources[0], name: "Wiki", type: "confluence", readersOnly: true }
+    mocks.byKey["/api/enterprise/insights/knowledge-sync"] = data
+    render(<EnterpriseKnowledgeSync isAdmin={false} />)
+    expect(host.querySelector("select")).toBeNull()
+    render(<EnterpriseKnowledgeSync isAdmin />)
+    const choice = host.querySelector('select[aria-label="Who can see Wiki here"]') as HTMLSelectElement
+    expect(choice.value).toBe("theirs")
+    mocks.readers.mockResolvedValue(undefined)
+    const pick = (value: string) => act(async () => {
+      choice.value = value
+      choice.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    const press = (name: string) => act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === name)!.click())
+    await pick("everyone")
+    expect(mocks.readers).not.toHaveBeenCalled()
+    await press("Keep as it is")
+    expect(mocks.readers).not.toHaveBeenCalled()
+    expect(choice.value).toBe("theirs")
+    await pick("everyone")
+    await press("Share with everyone")
+    expect(mocks.readers).toHaveBeenLastCalledWith("c1", false)
+    data.sources[0].readersOnly = false
+    render(<EnterpriseKnowledgeSync isAdmin />)
+    await pick("theirs")
+    expect(mocks.readers).toHaveBeenLastCalledWith("c1", true)
   })
 
   it("shows real sources and lets admins retry", () => {

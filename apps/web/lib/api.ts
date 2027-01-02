@@ -4741,6 +4741,16 @@ export const knowledgeSyncApi = {
     if (!response.ok) throw new Error(extractApiErrorMessage(payload) || "The automatic refresh wasn't changed")
     return payload as { refresh: string }
   },
+  /** Confluence: each page only for those who can see it there, or its open pages for the whole workspace. */
+  chooseReaders: async (connectorId: string, readersOnly: boolean) => {
+    const response = await apiFetch(apiUrl(`/api/connectors/${connectorId}/confluence-sync`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ readersOnly }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(extractApiErrorMessage(payload) || "Who can see it wasn't changed")
+  },
 }
 
 // ============ RAG admin ingest (STA-279) ============

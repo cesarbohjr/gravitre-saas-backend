@@ -960,6 +960,20 @@ def limited_there(case: dict, result: dict, env: dict) -> None:
             and opened(case, other, passage) == [404, None], seen["limited"])
     seen["open"] = after(limited=[])
     j.check("once_it_is_opened_there_a_member_gets_it", gets("open", "member") == (everything, everything), seen["open"])
+    # A space only some people can see, with no limit on any page of it. An admin has every page follow that.
+    follow = lambda on: j.call("PUT", f"/api/connectors/{link}/confluence-sync", who, org=org, body={"readersOnly": on}).json()["readers_only"]  # noqa: E731
+    both = {"someone": "", "them": other["email"]}
+    refused = j.call("PUT", f"/api/connectors/{link}/confluence-sync", other, org=org, body={"readersOnly": False}, ok=(403,)).status_code
+    seen["private"] = {"on": follow(True), "refused": refused, **after(people=both, space=["someone"])}
+    j.check("a_space_they_cannot_see_there_is_kept_from_a_member_here_and_not_from_the_owner",
+            seen["private"]["on"] is True and refused == 403 and gets("private", "member") == ([], []) and gets("private", "owner") == (everything, everything)
+            and opened(case, other, passage) == [404, None], seen["private"])
+    seen["let_in"] = after(space=["someone", "them"])
+    j.check("once_let_into_the_space_there_they_get_it_here", gets("let_in", "member") == (everything, everything), seen["let_in"])
+    seen["left"] = after(space=["someone"])
+    j.check("once_out_of_the_space_they_no_longer_get_it", gets("left", "member") == ([], []) and gets("left", "owner") == (everything, everything), seen["left"])
+    seen["shared"] = {"on": follow(False), **after(people={"someone": ""})}
+    j.check("an_admin_can_share_its_open_pages_with_the_workspace_again", seen["shared"]["on"] is False and gets("shared", "member") == (everything, everything), seen["shared"])
     seen["unsaid"] = after(down=True)
     # The owner keeps only what was already in the source for limited pages, which here is nothing: all three had been opened.
     j.check("when_the_app_refuses_to_say_who_may_view_a_page_nobody_gets_it_and_other_documents_still_answer",

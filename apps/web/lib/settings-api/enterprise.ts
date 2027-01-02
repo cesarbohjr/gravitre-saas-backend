@@ -65,6 +65,8 @@ export interface KnowledgeSource {
   schedule: string
   /** How often it's synced by itself. Off until an owner or admin chooses. */
   refresh?: "off" | "1h" | "24h" | "7d"
+  /** Confluence only. True: each page is for those who can see it there. */
+  readersOnly?: boolean | null
   docs14d: number
   /** Read, and waiting to be indexed. An earlier version of the page can still be found. */
   pagesWaiting?: number
