@@ -97,6 +97,7 @@ jobs:
           npm install -g --silent pnpm@10.28.0
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           pnpm install --frozen-lockfile --silent
+          pnpm --dir ../desktop install --frozen-lockfile --silent  # The phone app is built from the desktop app's shared code.
           pnpm tauri android build --ci --apk --aab -- --locked
       - name: Identity, version, and only the permissions the store form lists
         run: |
@@ -125,6 +126,7 @@ jobs:
           npm install -g --silent pnpm@10.28.0
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           pnpm install --frozen-lockfile --silent
+          pnpm --dir ../desktop install --frozen-lockfile --silent  # The phone app is built from the desktop app's shared code.
           pnpm tauri ios init --ci
           pnpm tauri ios build --ci --debug --target aarch64-sim -- --locked
       - name: Identity, version and the reasons iPhone shows people
