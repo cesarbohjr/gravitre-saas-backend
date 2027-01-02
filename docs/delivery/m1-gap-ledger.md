@@ -6409,7 +6409,9 @@ Limits:
 | A8 | Clicks without conversions could not become a goal, and the line saying everything can be left was no longer shown | Both are there. The goal goes back to the conversions of the days before. Having a next step, this finding now comes before campaigns without a conversion |
 | A13 | Salesforce's second request didn't check the time first | It does. Google Ads still has no check between its own pages; they hold 10,000 rows, so one page normally ends the read |
 
-An amount under one unit of its currency is now shown with its cents; it was rounded to 0 before. These fixes have not been scored yet. Code review 255 held them on two points: the title first said the apps had no records, though most are asked only for recent ones, and the label first followed the opinion instead of the figures. Both were corrected.
+Hosted checks on `af7a6227`, passed: static 53227438652, startup 53227438543, accessibility 53227438636, web 53227438624, complete backend 53227438616. Website Voice recovery 53227438647 was still running when this was written.
+
+An amount under one unit of its currency is now shown with its cents; it was rounded to 0 before. These fixes have not been scored yet. Code review 255 held them on two points: the title first said the apps had no records, though most are asked only for recent ones, and the label first followed the opinion instead of the figures. Both were corrected, and review 256 accepted them.
 
 Run on these fixes: side panel in a browser 24 passed, desktop 207, phone 339, side panel 13, related backend tests 241 passed and 2 skipped. The full local stack was not run again; its results above are from before them.
 
