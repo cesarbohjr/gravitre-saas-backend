@@ -16,6 +16,7 @@ from app.services.renewals import DEFINITION, investigate_renewals, last_list
 from tests.services.test_business_assessment import NOW, ORG, Db, Provider, company, figure, found
 
 EVERY = {"stripe", "hubspot", "zendesk"}
+LINKED = [{"id": f"c-{app}", "vendor": app, "executable": True, "status": "connected"} for app in sorted(EVERY)]
 
 
 def at(days): return int((NOW + timedelta(days=days)).timestamp())
@@ -104,7 +105,7 @@ def test_the_choices_are_named_and_need_their_apps(monkeypatch):
     for plans, bills, tickets, first in (([plan(1, 5)], [bill(1, "cus_1", -4)], [], "outreach"), ([plan(1, 5)], [], [ticket(1, -9, "a@cus1.example")], "follow_up"), ([plan(1, 5)], [], [], "no_change"),
                                          ([plan(1, 5, cancel_at_period_end=True)], [], [], "follow_up")):
         told, _ = look(monkeypatch, plans, bills, tickets)
-        assert told["first"] == first and {o["play_key"] for o in told["options"]} == {"renewals_no_change", "renewal-readiness", "churn-risk-intervention"}
+        assert told["first"] == first and {o["play_key"] for o in told["options"]} == {"renewals_no_change", "renewals_follow_up", "churn-risk-intervention"}
     told, brief = look(monkeypatch, [plan(1, 5, cancel_at_period_end=True)], connected={"stripe"})
     assert [o["advice_only"] for o in told["options"]] == [False, True, True] and told["goal"] is None  # The only one due has already decided.
     assert found(brief)["stripe:renewals_at_risk"]["goal"] is None
@@ -248,8 +249,8 @@ def test_the_worker_reads_its_own_workspaces_lists_and_a_failure_costs_only_this
     row = {"status": "completed", "created_at": (NOW - timedelta(days=35)).isoformat(), "renewals": kept((-10, [1]))}
     monkeypatch.setattr("app.services.recommendation_quality_engine.RecommendationQualityEngine", lambda _s: Ranker())
     mine, theirs = Sweeps(intelligence_overview_sweeps=[{**row, "org_id": ORG}]), Sweeps(intelligence_overview_sweeps=[{**row, "org_id": "another"}])
-    assert worker._renewals(mine, SimpleNamespace(), ORG, rows, EVERY, NOW)["last"]["how"] == "same_customers"
-    assert worker._renewals(theirs, SimpleNamespace(), ORG, rows, EVERY, NOW)["last"]["how"] == "billing"
+    assert worker._renewals(mine, SimpleNamespace(), ORG, rows, LINKED, NOW)["last"]["how"] == "same_customers"
+    assert worker._renewals(theirs, SimpleNamespace(), ORG, rows, LINKED, NOW)["last"]["how"] == "billing"
     mine.down.add("intelligence_overview_sweeps")
-    assert worker._renewals(mine, SimpleNamespace(), ORG, rows, EVERY, NOW)["text"] == ["Your customers' renewals couldn't be worked out this time."]
-    assert worker._renewals(mine, SimpleNamespace(), ORG, [r for r in rows if r.kind != "subscriptions"], EVERY, NOW) is None
+    assert worker._renewals(mine, SimpleNamespace(), ORG, rows, LINKED, NOW)["text"] == ["Your customers' renewals couldn't be worked out this time."]
+    assert worker._renewals(mine, SimpleNamespace(), ORG, [r for r in rows if r.kind != "subscriptions"], LINKED, NOW) is None

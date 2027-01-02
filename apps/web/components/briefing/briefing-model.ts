@@ -61,7 +61,7 @@ export type BusinessRecommendation = {
   finding_id: string
   goal: { text: string; metric: string; baseline: number; target: number; unit: string; days: number; needs: string[]; play?: string } | null
   /** How what the goal suggests can be asked for: the Play that does it, or why not now. Absent when this workspace has no such Play. */
-  start?: { play?: string; listing?: string; waiting?: string }
+  start?: { play?: string; item?: string; about?: string; listing?: string; waiting?: string }
 }
 export type BriefingAreaState = "checked" | "partly" | "couldnt_check" | "not_connected"
 export type BriefingApp = { connector?: string | string[] | null; sign_in?: boolean; app: string; label: string; state: string; records: number | null; reason: string | null; counted?: string | null }
@@ -226,8 +226,11 @@ function line(f: BusinessFinding): string {
 
 function startOf(start: BusinessRecommendation["start"], sweep: string | undefined): Story["start"] {
   if (start?.waiting) return { waiting: start.waiting }
-  if (start?.play && sweep) return { path: `/plays/${encodeURIComponent(start.play)}?briefing=${encodeURIComponent(sweep)}`, label: "Ask to move budget" }
-  return start?.listing ? { path: `/marketplace/assets/${encodeURIComponent(start.listing)}`, label: "Set up budget moves" } : null
+  if (start?.play && sweep) {
+    const path = `/plays/${encodeURIComponent(start.play)}?briefing=${encodeURIComponent(sweep)}`
+    return start.item ? { path: `${path}&item=${encodeURIComponent(start.item)}`, label: `Ask for a follow-up with ${start.about || "this customer"}` } : { path, label: "Ask to move budget" }
+  }
+  return start?.listing ? { path: `/marketplace/assets/${encodeURIComponent(start.listing)}`, label: start.listing.endsWith("renewals_follow_up") ? "Set up renewal follow-ups" : "Set up budget moves" } : null
 }
 
 function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story {

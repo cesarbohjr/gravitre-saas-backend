@@ -6467,6 +6467,22 @@
         "mutate"
       ]
     },
+    "hubspot.tasks.create": {
+      "examples": [
+        "create a HubSpot task for the owner of a company",
+        "Give someone a follow-up task about a customer in HubSpot",
+        "Add a to-do on a HubSpot company with a due date",
+        "Can you make a task in HubSpot to call this customer before Friday?",
+        "remind the account owner in HubSpot to follow up on a renewal"
+      ],
+      "tags": [
+        "write",
+        "mutate",
+        "hubspot",
+        "tasks",
+        "create"
+      ]
+    },
     "hubspot.notes.delete": {
       "examples": [
         "Delete a note from HubSpot.",
@@ -6571,6 +6587,38 @@
         "read",
         "crm",
         "lookup"
+      ]
+    },
+    "hubspot.tasks.prepare": {
+      "examples": [
+        "who would get a HubSpot task about this company",
+        "check a follow-up task before it is made in HubSpot",
+        "See the task that would be made for a company's owner in HubSpot",
+        "preview a HubSpot task for an account owner",
+        "Does this HubSpot company have an owner who can take a task?"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "hubspot",
+        "tasks",
+        "prepare"
+      ]
+    },
+    "hubspot.tasks.get": {
+      "examples": [
+        "get a HubSpot task by its id",
+        "look up one task in HubSpot",
+        "Is this HubSpot task done yet?",
+        "show the details of a task in HubSpot",
+        "Get task in HubSpot"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "hubspot",
+        "tasks",
+        "get"
       ]
     },
     "hubspot.tickets.search": {
@@ -12701,6 +12749,22 @@
         "customers",
         "search",
         "finance"
+      ]
+    },
+    "stripe.subscriptions.renewal": {
+      "examples": [
+        "did this subscription renew on its date",
+        "check whether a customer's Stripe plan renewed or ended",
+        "See whether a subscription renewed on its date in Stripe",
+        "Has this customer paid for their new period in Stripe?",
+        "was the renewal due last week paid"
+      ],
+      "tags": [
+        "read",
+        "lookup",
+        "stripe",
+        "subscriptions",
+        "renewal"
       ]
     },
     "stripe.subscriptions.update": {

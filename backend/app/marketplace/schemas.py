@@ -287,7 +287,10 @@ class VerificationRecipeConfig(BaseModel):
     # When the write went to another app than ``source_system``: read through the connection this same
     # run read ``source_system`` with before its write. A run that made no such read can't be measured.
     read_as_evidence: bool = False
-    # More ``{name}`` tokens for read_params, kept from the write's own output when it was made.
+    # With ``read_as_evidence``: the record and the tokens below come from what that earlier read said it is
+    # measured by (its ``measured_by``), not from the write, which was in another app and knows neither.
+    record_from_evidence: bool = False
+    # More ``{name}`` tokens for read_params, kept from the write's own output (or that read's) when it was made.
     record_tokens: dict[str, str] = Field(default_factory=dict)
     verification_method: str = Field(min_length=1, max_length=160)
     measure_after_hours: float = Field(default=0, ge=0)

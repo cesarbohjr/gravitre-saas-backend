@@ -120,6 +120,38 @@ def read_moved_budgets(ctx: Any, args: dict[str, Any] | None) -> tuple[str, str,
     return budget_move_id(sent["from_campaign_id"], sent["to_campaign_id"], sent["from_budget_micros"], sent["to_budget_micros"], amount), read, compared
 
 
+MADE_TASK = "hubspot.tasks.create"
+
+
+def read_made_task(ctx: Any, args: dict[str, Any] | None, task_id: str) -> tuple[str, list[dict[str, Any]]]:
+    """A task is read back by the ID HubSpot gave it, with the company it is about: another may have the same title.
+
+    Gives the action that read it, and what each should and does hold. Nothing when it couldn't be read.
+    """
+    from html import unescape
+    from re import sub
+
+    from app.services.business_assessment import moment
+    from app.services.sealed_read_execution import invoke_compiled_read
+
+    sent, read, task = args or {}, "hubspot.tasks.get", None
+    for wait in (*_SETTLE_BACKOFF_S, None):  # Its own calls to HubSpot are limited to one a second.
+        out = invoke_compiled_read(ctx, read, {"task_id": task_id, "connector_id": ctx.connector_id})
+        task = out.data.get("task") if out.success and isinstance(out.data, dict) else None
+        if task or wait is None:
+            break
+        time.sleep(wait)
+    if not isinstance(task, dict) or str(task.get("id")) != task_id:
+        return read, []
+    held = task.get("properties") or {}
+    about = [str(c.get("id")) for c in ((task.get("associations") or {}).get("companies") or {}).get("results") or [] if isinstance(c, dict)]
+    words = lambda v: " ".join(unescape(sub(r"<[^>]*>", " ", str(v or ""))).split())  # noqa: E731 - HubSpot may wrap the text in its own markup.
+    same = {"subject": ("hs_task_subject", lambda v: " ".join(str(v or "").split())), "body": ("hs_task_body", words), "due_at": ("hs_timestamp", moment), "owner_id": ("hubspot_owner_id", str)}
+    compared = [{"field": name, "sealed": str(sent.get(name)), "observed": None if held.get(prop) is None else str(held[prop]),
+                 "match": held.get(prop) is not None and bool(told := as_(sent.get(name))) and told == as_(held[prop])} for name, (prop, as_) in same.items()]
+    return read, [*compared, {"field": "company_id", "sealed": str(sent.get("company_id")), "observed": ",".join(about) or None, "match": str(sent.get("company_id")) in about}]
+
+
 def verify_field_assert(
     *,
     invoke_action: str,

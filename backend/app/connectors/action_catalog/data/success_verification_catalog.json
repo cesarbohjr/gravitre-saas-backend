@@ -784,6 +784,12 @@
       "mode": "accepted_async",
       "reason": "No catalog sibling GET declared for independent confirmation; outcome stays accepted_async until a follow-up read is wired"
     },
+    "hubspot.tasks.create": {
+      "assert_field": "id",
+      "mode": "follow_up_entity_get",
+      "read_action": "hubspot.tasks.get",
+      "reason": "Sibling GET must return the written entity id/field"
+    },
     "hubspot.notes.delete": {
       "mode": "accepted_async",
       "reason": "No catalog sibling GET declared for independent confirmation; outcome stays accepted_async until a follow-up read is wired"

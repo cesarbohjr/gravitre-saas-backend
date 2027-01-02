@@ -228,6 +228,7 @@ def events(stack) -> None:
     departments(case, result, stack.env)
     briefing(case, result)
     moved_budget(result, stack.env)
+    followed_up_renewal(result, stack.env)
     renewals(result)
     who_did_what(case, result)
 
@@ -1252,6 +1253,7 @@ print("LISTED", upsert_catalog_asset(db, fetch_publisher_id(db), asset, disposab
 CHECK_RESULTS = """
 import asyncio, sys
 from app.config import get_settings
+import stripe
 from app.connectors import hubspot, hubspot_oauth
 from app.services.outcome_attribution_service import OutcomeAttributionService
 from supabase import create_client
@@ -1259,6 +1261,7 @@ hubspot.HUBSPOT_API_BASE = "HUBSPOT"  # The stand-in, as the server has it.
 hubspot_oauth.introspect_hubspot_access_token = lambda _token: {"hub_id": 1, "scopes": ["crm.objects.deals.read"], "expires_in": 1800}
 s = get_settings()
 db = create_client(s.supabase_url, s.supabase_service_role_key)
+stripe.api_base = "STRIPE"
 print("CHECKED", asyncio.run(OutcomeAttributionService(settings=s)._measure_play_results_due(db, sys.argv[1])))
 """
 MOVE = "marketing_to_sales_move_budget"
@@ -1342,6 +1345,109 @@ def renewals(result: dict) -> None:
             == {"in_time": 1, "late": 2, "counted": 3, "how": "same_orders"}, later["deliveries"]["last"])
     j.check("renewals_are_not_guessed_when_billing_does_not_answer", seen["billing_silent"]["status"] == "partial" and seen["billing_silent"]["renewals"]["state"] == "couldnt_check"
             and figure(seen["billing_silent"], "renewed") is None and seen["billing_silent"]["deliveries"]["state"] == "couldnt_check" and any("Stripe subscriptions couldn't be read" in x for x in seen["billing_silent"]["limits"]), seen["billing_silent"])
+
+
+def followed_up_renewal(result: dict, env: dict) -> None:
+    """A briefing's follow-up with a customer, from the suggestion to the renewal: started for one customer, approved or refused, asked for in the CRM,
+    and counted by billing after the date. Only the days until then are skipped, by moving what the run recorded back."""
+    owner, other, member = j.person("owner"), j.person("approver"), j.person("plain")
+    org, play = str(uuid4()), "renewals_follow_up"
+    put("INSERT INTO organizations (id, name, slug) VALUES (%s, 'Synthetic follow-ups', %s)", org, f"follow-{org[:8]}")
+    put("INSERT INTO environments (org_id, name, is_active) VALUES (%s, 'production', true)", org)
+    put("INSERT INTO org_billing (org_id, plan_code) VALUES (%s, 'command') ON CONFLICT (org_id) DO UPDATE SET plan_code='command'", org)
+    for who, role in ((owner, "owner"), (other, "admin"), (member, "member")):
+        put("INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, %s)", org, who["id"], role)
+    links = {}
+    for app, secrets in (("stripe", {"secret_key": "synthetic"}), ("hubspot", {"oauth_tokens": json.dumps({"access_token": "synthetic", "refresh_token": "synthetic", "expires_at": int(time.time()) + 86400})})):
+        links[app] = link = str(uuid4())
+        put("INSERT INTO connectors (id, org_id, name, type, status, environment, config) VALUES (%s, %s, %s, %s, 'inactive', 'production', '{}')", link, org, app, app)
+        for key, value in secrets.items():
+            j.call("POST", f"/api/connectors/{link}/secrets", owner, org=org, body={"key_name": key, "value": value})
+        put("UPDATE connectors SET status='active' WHERE id=%s", link)
+    now = time.time()
+    at = lambda days: int(now + days * 86400)  # noqa: E731
+
+    def plan(name: str, due: float, status: str = "active", **more) -> dict:
+        return {"id": f"sub_{name}", "object": "subscription", "status": status, "currency": "usd", "created": at(-700), "start_date": at(-700), "cancel_at_period_end": False,
+                "customer": {"id": f"cus_{name}", "object": "customer", "name": f"{name.title()} Ltd", "email": f"billing@{name}.example"},
+                "items": {"object": "list", "has_more": False, "data": [{"id": f"si_{name}", "object": "subscription_item", "quantity": 1, "price": {"id": "p", "object": "price", "unit_amount": 50000},
+                                                                         "current_period_start": at(due - 365), "current_period_end": at(due)}]}, **more}
+
+    app = lambda plans: j.http.post(f"{j.STUB}/_m2/business", json={"hubspot": [], "salesforce": [], "zendesk": [], "people": [], "stripe": {"subscriptions": plans, "invoices": []}, "down": [], "slow": 0})  # noqa: E731
+    firm = lambda n, name, owner_id: {"id": str(n), "properties": {"name": f"{name.title()} Ltd", "domain": f"{name}.example", "hubspot_owner_id": owner_id}}  # noqa: E731
+    # Nobody looks after Cedar, and two companies have Fern's address.
+    j.http.post(f"{j.STUB}/hubspot/_companies", json={"companies": [firm(1, "aster", "51"), firm(2, "birch", "52"), firm(3, "cedar", None), firm(4, "fern", "54"), firm(5, "fern", "55")]})
+    app([plan(name, due, "past_due") for name, due in (("cedar", 4), ("fern", 5), ("aster", 6), ("birch", 9))] + [plan("maple", 12, cancel_at_period_end=True)])
+    tasks = lambda: j.http.get(f"{j.STUB}/hubspot/_state").json()["tasks"]  # noqa: E731
+    python = lambda code, arg: subprocess.run([sys.executable, "-c", code, arg], cwd=j.ROOT / "backend", env=env, capture_output=True, text=True, **j.as_user("M2_API_USER"))  # noqa: E731
+    said = lambda done, word: done.stdout.split(word)[1].strip() if word in done.stdout else j.until(f"{word}: {done.stderr[-1500:]}", 0, lambda: None)  # noqa: E731
+    checked = lambda: said(python(CHECK_RESULTS.replace("HUBSPOT\"", f"{j.STUB}/hubspot\"").replace("STRIPE\"", f"{j.STUB}/stripe\""), org), "CHECKED")  # noqa: E731
+
+    def offered() -> dict | None:
+        briefing = j.call("GET", "/api/intelligence/overview", owner, org=org).json()["briefing"]
+        return next((r.get("start") for r in briefing["recommendations"] if r["id"] == "stripe:renewals_at_risk"), None)
+
+    def start(item: str | None, who: dict = owner, briefing: str | None = None):
+        return j.call("POST", f"/api/plays/{play}/runs", who, org=org, ok=None, body={"installationId": setup, "briefingId": briefing or sweep, **({"briefingItem": item} if item else {})})
+
+    def decided(run: str, decision: str) -> dict:
+        j.call("POST", f"/api/approvals/{run}/approve", other, org=org, body={})
+        shown = j.until("the approval step", 90, lambda: next((r["w"] for r in j.rows(
+            "SELECT status, parameters->'approval_context'->'proposed_writes' AS w FROM workflow_runs WHERE id=%s", run) if r["status"] in ("awaiting_approval", *ENDED)), None), 1)
+        before = len(tasks())
+        j.call("POST", f"/api/workflows/runs/{run}/resume", other, org=org, body={"decision": decision})
+        ended = j.until("the run to end", 90, lambda: next((r["status"] for r in j.rows("SELECT status FROM workflow_runs WHERE id=%s", run) if r["status"] in ENDED), None), 1)
+        return {"shown": shown, "before": before, "after": len(tasks()), "ended": ended}
+
+    results = lambda: j.rows("SELECT workflow_run_id::text AS run, metadata->>'verification_state' AS state, metadata->'source_records' AS records FROM intelligence_outcome_events "  # noqa: E731
+                             "WHERE org_id=%s AND outcome_event='play_business_result' ORDER BY created_at", org)
+    slug = f"customer-success-play-{play}"
+    said(python(LIST_IT, slug), "LISTED")
+    sweep = j.call("POST", "/api/intelligence/overview/sweeps", owner, org=org, body={}, ok=(202,)).json()["sweep"]["id"]
+    j.until("the briefing", 90, lambda: j.rows("SELECT 1 FROM intelligence_overview_sweeps WHERE id=%s AND status IN ('completed', 'partial')", sweep), 0.3)
+    seen = result["followed_up_renewal"] = {"before_setup": offered()}
+    kept = j.rows("SELECT results FROM intelligence_overview_sweeps WHERE id=%s", sweep)[0]["results"]
+    seen["companies"] = {d["id"]: (d.get("company") or {}).get("owner") for d in kept["briefing"]["renewals"]["due"]}
+    seen["address_kept"] = ".example" in json.dumps(kept)
+    j.call("POST", f"/api/marketplace/assets/{slug}/install", owner, org=org, body={})
+    setup = j.call("PUT", f"/api/plays/{play}/installation", owner, org=org, body={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"}).json()["installation"]["id"]
+    bound = j.call("GET", f"/api/plays/{play}/workflow-bindings", owner, org=org).json()["workflowBindings"][0]["workflowId"]
+    seen["first_offer"] = offered()
+    seen["refused_starts"] = [start(None).status_code, start("sub_cedar").status_code, start("sub_maple").status_code, start("sub_aster", briefing=str(uuid4())).status_code, start("sub_aster", member).status_code,
+                              j.call("POST", "/api/workflows/execute", owner, org=org, ok=None, body={"workflow_id": bound, "parameters": {"SUBSCRIPTION_ID": "sub_aster"}}).status_code]
+    with ThreadPoolExecutor(2) as both:
+        pair = list(both.map(lambda _: start("sub_aster"), range(2)))
+    aster = next(r for r in pair if r.status_code == 200).json()["workflowRuns"][0]["runId"]
+    seen["asked_twice"] = [sorted(r.status_code for r in pair), start("sub_aster").status_code]
+    seen["one_at_a_time"] = [offered(), start("sub_birch").json().get("detail")]
+    seen["approved"] = decided(aster, "approved")
+    seen["second_offer"] = offered()
+    birch = start("sub_birch").json()["workflowRuns"][0]["runId"]
+    seen["refused"] = decided(birch, "rejected")
+    seen["task"] = tasks()
+    seen["recorded"] = j.until("the follow-up to be recorded", 60, results, 1)
+    seen["too_early"] = [checked(), [r["state"] for r in results()]]
+    # Two weeks on: asked for 14 days ago, due 8 days ago, and the new period began that day.
+    day = (datetime.fromtimestamp(at(6), timezone.utc) - timedelta(days=14))
+    put("""UPDATE intelligence_outcome_events SET created_at = created_at - interval '14 days', metadata = replace(replace(metadata::text, %s, %s), %s, %s)::jsonb WHERE org_id=%s AND outcome_event='play_business_result'""",
+        (day + timedelta(days=14)).isoformat(), day.isoformat(), f"sub_aster:{day + timedelta(days=14):%Y-%m-%d}", f"sub_aster:{day:%Y-%m-%d}", org)
+    app([plan("aster", -8 + 365)])
+    seen["checked"] = [checked(), results(), checked(), len(results())]
+    app([])
+    told = next((w for w in seen["approved"]["shown"] or []), {"arguments": {}})["arguments"]
+    (task,) = seen["task"] if len(seen["task"]) == 1 else ({"properties": {}, "associations": {"companies": {"results": [{"id": None}]}}},)
+    j.check("a_follow_up_is_offered_only_for_a_customer_with_one_company_and_an_owner", seen["companies"] == {"cus_cedar": False, "cus_fern": None, "cus_aster": True, "cus_birch": True, "cus_maple": None}
+            and seen["address_kept"] is False and seen["before_setup"] == {"listing": slug} and seen["first_offer"] == {"play": play, "item": "sub_aster", "about": "Aster Ltd"}
+            and seen["second_offer"] == {"play": play, "item": "sub_birch", "about": "Birch Ltd"}, seen)
+    j.check("the_next_one_waits_for_the_first", seen["one_at_a_time"] == [{"waiting": "Another follow-up is waiting for approval. One with Birch Ltd can be asked for after it."}, seen["one_at_a_time"][0]["waiting"]], seen["one_at_a_time"])
+    j.check("a_follow_up_starts_once_from_its_briefing_and_by_an_admin", seen["refused_starts"] == [422, 422, 422, 422, 403, 422] and seen["asked_twice"] == [[200, 422], 422], [seen["refused_starts"], seen["asked_twice"]])
+    j.check("a_refused_follow_up_asks_nobody", seen["refused"]["ended"] == "failed" and (seen["refused"]["before"], seen["refused"]["after"]) == (1, 1) and birch not in str(seen["checked"]), seen["refused"])
+    j.check("the_approver_sees_the_exact_task_and_it_is_made_once", seen["approved"]["ended"] == "completed" and len(seen["approved"]["shown"]) == 1 and len(seen["task"]) == 1
+            and [told.get(k) for k in ("company_id", "owner_id", "connector_id")] == ["1", "51", links["hubspot"]] and task["associations"]["companies"]["results"][0]["id"] == "1"
+            and [task["properties"][k] for k in ("hs_task_subject", "hs_task_body", "hs_timestamp", "hubspot_owner_id")] == [told[k] for k in ("subject", "body", "due_at", "owner_id")] and "Aster Ltd" in told["subject"], [seen["approved"], seen["task"]])
+    final = [r for r in seen["checked"][1] if r["state"] != "ACTIONED"]
+    j.check("it_counts_when_billing_shows_the_renewal_and_once", seen["too_early"][1] == ["ACTIONED"] and [(r["run"], r["state"]) for r in final] == [(aster, "VERIFIED SUCCESS")]
+            and final[0]["records"][0]["system"] == "stripe" and seen["checked"][2] == "0" and seen["checked"][3] == len(seen["checked"][1]), [seen["too_early"], seen["checked"]])
 
 
 def moved_budget(result: dict, env: dict) -> None:

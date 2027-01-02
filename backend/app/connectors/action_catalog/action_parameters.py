@@ -442,6 +442,44 @@ ACTION_PARAMETERS: dict[str, dict[str, Any]] = {    "hubspot.contacts.get": {
         },
         "required": ["body"],
     },
+    "hubspot.tasks.prepare": {
+        "type": "object",
+        "properties": {
+            "company_id": {"type": "string", "description": "HubSpot company the task is about."},
+            "subject": {"type": "string"},
+            "body": {"type": "string", "description": "What to do and why."},
+            "due_at": {"type": "string", "description": "When it's due, as an ISO 8601 UTC time."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["company_id", "subject", "body", "due_at"],
+    },
+    "hubspot.tasks.create": {
+        "type": "object",
+        "properties": {
+            "company_id": {"type": "string", "description": "HubSpot company the task is about."},
+            "subject": {"type": "string"},
+            "body": {"type": "string", "description": "What to do and why."},
+            "due_at": {"type": "string", "description": "When it's due, as an ISO 8601 UTC time."},
+            "owner_id": {"type": "string", "description": "HubSpot owner who gets the task."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["company_id", "subject", "body", "due_at", "owner_id"],
+    },
+    "hubspot.tasks.get": {
+        "type": "object",
+        "properties": {"task_id": {"type": "string"}, "connector_id": _CONNECTOR_ID},
+        "required": ["task_id"],
+    },
+    "stripe.subscriptions.renewal": {
+        "type": "object",
+        "properties": {
+            "subscription_id": {"type": "string"},
+            "due_at": {"type": "string", "description": "The renewal date it was first due on, as an ISO 8601 UTC time."},
+            "followed_up_at": {"type": "string", "description": "When someone followed it up. After its date, the result isn't counted for that."},
+            "connector_id": _CONNECTOR_ID,
+        },
+        "required": ["subscription_id", "due_at"],
+    },
     "hubspot.notes.delete": {
         "type": "object",
         "properties": {

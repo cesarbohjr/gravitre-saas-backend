@@ -730,13 +730,19 @@ def _play_writes(event: ExecutionOutcomeEvent) -> list[dict[str, Any]]:
     return writes
 
 
-def _evidence_connectors(event: ExecutionOutcomeEvent) -> dict[str, str]:
-    """The connection this run read each app with as evidence. An app read through two of them has none."""
+def _evidence_reads(event: ExecutionOutcomeEvent) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """The connection this run read each app with as evidence, and what that read said it is measured by.
+    An app read through two connections has neither, and one whose reads name two different things has no second."""
     found: dict[str, set[str]] = {}
+    said: dict[str, list[dict[str, Any]]] = {}
     for ref in dict(event.metadata or {}).get("connector_output_refs") or []:
         if isinstance(ref, dict) and ref.get("success") and ref.get("evidence_connector_id"):
-            found.setdefault(str(ref.get("invoke_action") or "").split(".", 1)[0], set()).add(str(ref["evidence_connector_id"]))
-    return {app: next(iter(ids)) for app, ids in found.items() if len(ids) == 1}
+            app = str(ref.get("invoke_action") or "").split(".", 1)[0]
+            found.setdefault(app, set()).add(str(ref["evidence_connector_id"]))
+            if isinstance(ref.get("measured_by"), dict) and ref["measured_by"] not in said.setdefault(app, []):
+                said[app].append(ref["measured_by"])
+    one = {app: next(iter(ids)) for app, ids in found.items() if len(ids) == 1}
+    return one, {app: told[0] for app, told in said.items() if app in one and len(told) == 1}
 
 
 def _uuid_or_none(value: Any) -> str | None:
@@ -888,11 +894,11 @@ def _record_play_actioned_result(
         verification = meta.get("verification") if isinstance(meta.get("verification"), dict) else {}
 
         recorded = 0
-        read_with = _evidence_connectors(event)
+        read_with, read_about = _evidence_reads(event)
         for ordinal, write in enumerate(writes):
             action_tool = write["action"]
             candidates = source_record_candidates(action_tool, output=write["output"], params=write["params"],
-                                                  evidence_connectors=read_with)
+                                                  evidence_connectors=read_with, evidence=read_about)
             first = candidates[0] if candidates else {}
             entity_id = (
                 first.get("record_id")

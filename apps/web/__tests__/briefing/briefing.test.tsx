@@ -246,6 +246,12 @@ describe("the briefing's buttons", () => {
     await show(withStart({ listing: "growth-pipeline-play-x" }))
     await press("Set up budget moves")
     expect(did.open.mock.calls).toEqual([["/plays/marketing_to_sales_move_budget?briefing=sweep-1"], ["/marketplace/assets/growth-pipeline-play-x"]])
+    did.open.mockClear()
+    await show(withStart({ play: "renewals_follow_up", item: "sub_1&x", about: "Birch Ltd" }))
+    await press("Ask for a follow-up with Birch Ltd")
+    await show(withStart({ listing: "customer-success-play-renewals_follow_up" }))
+    await press("Set up renewal follow-ups")
+    expect(did.open.mock.calls).toEqual([["/plays/renewals_follow_up?briefing=sweep-1&item=sub_1%26x"], ["/marketplace/assets/customer-success-play-renewals_follow_up"]])
     await show(withStart({ waiting: "Its result can be counted from 30 January." }))
     expect(box.textContent).toContain("Its result can be counted from 30 January.")
     for (const none of [withStart(undefined), withStart({ play: "p" }, null), withStart({ waiting: "Later." })]) {

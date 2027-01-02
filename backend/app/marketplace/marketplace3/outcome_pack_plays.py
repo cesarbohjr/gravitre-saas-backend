@@ -16,11 +16,14 @@ from copy import deepcopy
 from typing import Any
 
 PENDING_RELEASE_PACKS = ("growth-pipeline", "sales-pipeline")
+# Single Plays of a pack whose others aren't listed on their own.
+PENDING_RELEASE_PLAYS = {"customer-success": ("renewals_follow_up",)}
 
 
 def is_pending_release_play(slug: str) -> bool:
     """Reserved catalog namespaces stay out of ordinary marketplace publication."""
-    return any(slug.startswith(f"{pack_id}-play-") for pack_id in PENDING_RELEASE_PACKS)
+    return (any(slug.startswith(f"{pack_id}-play-") for pack_id in PENDING_RELEASE_PACKS)
+            or any(slug == f"{pack_id}-play-{key}" for pack_id, keys in PENDING_RELEASE_PLAYS.items() for key in keys))
 
 
 def _needs(play: dict[str, Any], listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -35,10 +38,12 @@ def outcome_pack_play_assets() -> list[Any]:
     from app.outcome_packs import registry
 
     assets = []
-    for pack_id in PENDING_RELEASE_PACKS:
+    for pack_id in (*PENDING_RELEASE_PACKS, *PENDING_RELEASE_PLAYS):
         pack = registry.get_pack(pack_id)
         listing = pack.marketplace
         for play in pack.raw_config["plays"]:
+            if play["key"] not in PENDING_RELEASE_PLAYS.get(pack_id, (play["key"],)):
+                continue
             assets.append(CatalogAsset(
                 slug=f"{pack_id}-play-{play['key']}",
                 title=str(play["name"]),

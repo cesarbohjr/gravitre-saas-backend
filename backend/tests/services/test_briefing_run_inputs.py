@@ -87,6 +87,11 @@ def test_another_workspaces_briefing_is_not_found():
 def test_a_campaign_is_not_moved_again_before_the_last_move_can_be_counted(days, status, campaign, said):
     """All were asked for 60 days ago: what counts is when the move was made."""
     db = company(saved("b2"), runs=[(days, status, campaign)])
+    if status == "cancelled":  # One that had already moved the budget still counts.
+        db.tables["workflow_steps"] = [{"org_id": ORG, "run_id": "r0", "step_index": n, "step_type": kind, "status": "completed"} for n, kind in enumerate(("invoke_tool", "approval", "invoke_tool"))]
+        with pytest.raises(BriefingOptionUnavailable, match="can be counted from"):
+            inputs(db)
+        db.tables["workflow_steps"][2]["status"] = "pending"
     if said is None:
         assert inputs(db) == TAKEN
     else:

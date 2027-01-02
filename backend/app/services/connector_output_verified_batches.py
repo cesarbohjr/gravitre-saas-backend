@@ -257,6 +257,7 @@ VERIFIED_ADVANCED_OUTPUT_BATCH_14: frozenset[str] = frozenset(
 
 VERIFIED_OUTPUT_BATCH_10: frozenset[str] = frozenset(
     {
+        "hubspot.tasks.create",
         "linear.issues.create",
         "linear.issues.update",
         "gitlab.issues.create",

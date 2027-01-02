@@ -52,7 +52,7 @@ APPS: list[dict] = []
 # A HubSpot account: the fields its deals have, its one deal, each change that was sent to it, and its notes.
 CRM: dict = {"deals": {}, "sent_each": [], "fields": [{"name": "amount", "label": "Amount", "type": "number", "fieldType": "number", "hubspotDefined": True},
                         {"name": "deal_age", "label": "Deal age", "type": "number", "calculated": True, "hubspotDefined": False}],
-             "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": [], "down": False}
+             "deal": {"amount": "100", "deal_age": "4"}, "sent": [], "notes": [], "down": False, "companies": [], "tasks": []}
 # One Salesforce opportunity. The customer added two of its fields; the last one is worked out by the app.
 DEAL = "006000000000001AAA"
 SALES: dict = {"sent": [], "record": {"Id": DEAL, "Name": "Acme renewal", "Amount": 100.0, "Renewal_Tier__c": None, "Hold_Reason__c": "Legal", "Notes__c": "Keep", "Score__c": 4.0},
@@ -196,12 +196,12 @@ def decide(body: dict) -> tuple[str | None, dict | None]:
 
 
 def matches(had: dict, groups: list) -> bool:
-    """HubSpot's search: any of the groups, all of a group's filters. Only where a deal came from and when it was made are looked at."""
+    """HubSpot's search: any of the groups, all of a group's filters. Only where a deal came from, when it was made and a company's address are looked at."""
     when = lambda v: int(v) if str(v).isdigit() else int(datetime.fromisoformat(str(v)).timestamp() * 1000)  # noqa: E731
 
     def one(f: dict) -> bool:
         name, value = f["propertyName"], had.get(f["propertyName"])
-        if name.startswith("hs_analytics_source") and f["operator"] == "EQ":
+        if (name == "domain" or name.startswith("hs_analytics_source")) and f["operator"] == "EQ":
             return str(value).lower() == str(f["value"]).lower()
         if name == "createdate" and f["operator"] in ("GTE", "LT") and value:
             return (when(value) >= when(f["value"])) is (f["operator"] == "GTE")
@@ -240,8 +240,15 @@ class Model(BaseHTTPRequestHandler):
         if url.path == "/zendesk/api/v2/tickets.json":
             return self.business("zendesk", {"tickets": BUSINESS["zendesk"], "next_page": None, **({"users": BUSINESS["people"]} if "include=users" in url.query else {})})
         if url.path in ("/stripe/v1/subscriptions", "/stripe/v1/invoices"):
-            what = url.path.rsplit("/", 1)[1]
-            return self.business("stripe", {"object": "list", "url": f"/v1/{what}", "has_more": False, "data": BUSINESS["stripe"][what]})
+            what, whose = url.path.rsplit("/", 1)[1], parse_qs(url.query).get("customer")
+            mine = [x for x in BUSINESS["stripe"][what] if not whose or (x["customer"]["id"] if isinstance(x["customer"], dict) else x["customer"]) == whose[0]]
+            return self.business("stripe", {"object": "list", "url": f"/v1/{what}", "has_more": False, "data": mine})
+        if one := re.fullmatch(r"/stripe/v1/subscriptions/(\w+)", url.path):
+            plan = next((s for s in BUSINESS["stripe"]["subscriptions"] if s["id"] == one[1]), None)
+            return self.business("stripe", {**plan, "customer": plan["customer"]["id"]} if plan else {})
+        if one := re.fullmatch(r"/hubspot/crm/v3/objects/(companies|tasks)/(\w+)", url.path):
+            found = next((x for x in CRM[one[1]] if x["id"] == one[2]), None)
+            return self.reply(200, found) if found else self.reply(404, {"category": "OBJECT_NOT_FOUND"})
         if url.path == "/hubspot/_state":
             return self.reply(200, CRM)
         if url.path == "/hubspot/crm/v3/properties/deals":
@@ -363,6 +370,15 @@ class Model(BaseHTTPRequestHandler):
         if self.path == "/web/search":  # The web has one page, about juniper.
             found = [{"title": "Juniper prices", "url": "https://juniper.example.com/prices", "content": "Juniper oil is sold by the litre this year."}]
             return self.reply(200, {"results": found if "juniper" in str(body.get("query")).lower() else []})
+        if self.path == "/hubspot/_companies":
+            CRM.update(companies=body["companies"], tasks=[])
+            return self.reply(200, {})
+        if self.path == "/hubspot/crm/v3/objects/companies/search":
+            found = [c for c in CRM["companies"] if matches(c["properties"], body.get("filterGroups") or [])]
+            return self.reply(200, {"total": len(found), "results": found[:int(body.get("limit") or 100)]})
+        if self.path == "/hubspot/crm/v3/objects/tasks":
+            CRM["tasks"].append({"id": f"{900 + len(CRM['tasks'])}", "properties": body["properties"], "associations": {"companies": {"results": [{"id": a["to"]["id"], "type": "task_to_company"} for a in body["associations"]]}}})
+            return self.reply(201, CRM["tasks"][-1])
         if self.path == "/hubspot/_field":  # An admin of the account adds a field.
             CRM["fields"].append(body)
             return self.reply(200, {})

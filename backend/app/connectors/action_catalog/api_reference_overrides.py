@@ -138,6 +138,14 @@ MANUAL_API_REFERENCES: dict[str, ManualApiReference] = {
         source="backend/app/connectors/stripe_api.py:120 (stripe.Subscription.retrieve)",
         note="Issued by the Stripe Python SDK.",
     ),
+    "stripe.subscriptions.renewal": ManualApiReference(
+        kind="sdk",
+        method="GET",
+        path="/v1/subscriptions/{subscription_id}",
+        base_url="https://api.stripe.com",
+        source="backend/app/connectors/stripe_api.py:134 (stripe.Subscription.retrieve)",
+        note="Issued by the Stripe Python SDK. Also lists the customer's subscriptions and invoices.",
+    ),
     "stripe.subscriptions.list": ManualApiReference(
         kind="sdk",
         method="GET",

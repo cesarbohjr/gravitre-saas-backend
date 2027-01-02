@@ -9,6 +9,7 @@ BATCH_25_ACTION_KEYS: tuple[str, ...] = (
     "hubspot.companies.update",
     "hubspot.contacts.update",
     "hubspot.notes.create",
+    "hubspot.tasks.create",
     "jira.issues.create",
     "jira.issues.update",
     "jira.issues.comment",
@@ -75,6 +76,16 @@ WORKFLOW_SCHEMAS_BATCH_25: dict[str, ActionWorkflowSchema] = {
         required_fields=(
             _req("contact id", "contact_id"),
             _req("update properties", "properties", validator="hubspot_properties_payload"),
+        ),
+    ),
+    "hubspot.tasks.create": ActionWorkflowSchema(
+        intent_label="Create HubSpot task for a company",
+        required_fields=(
+            _req("company id", "company_id", sensitive=True),
+            _req("subject", "subject"),
+            _req("what to do", "body"),
+            _req("due date", "due_at"),
+            _req("who gets it", "owner_id", sensitive=True),
         ),
     ),
     "hubspot.notes.create": ActionWorkflowSchema(

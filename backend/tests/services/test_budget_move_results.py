@@ -159,4 +159,5 @@ def test_the_approver_is_shown_the_exact_change_and_what_was_read_decides_it():
 def test_a_play_is_not_installed_without_an_app_its_own_steps_need():
     needs = {a.config["key"]: {c["connectorType"]: c["required"] for c in a.required_connectors} for a in outcome_pack_play_assets()}
     assert needs["marketing_to_sales_move_budget"] == {"hubspot": True, "google_ads": True}
-    assert all(apps == {"hubspot": True} for key, apps in needs.items() if key != "marketing_to_sales_move_budget")
+    assert needs["renewals_follow_up"] == {"stripe": True, "hubspot": True}
+    assert all(apps == {"hubspot": True} for key, apps in needs.items() if key not in ("marketing_to_sales_move_budget", "renewals_follow_up"))

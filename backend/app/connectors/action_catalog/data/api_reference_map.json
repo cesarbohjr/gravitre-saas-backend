@@ -3084,6 +3084,14 @@
       "vendor_contract_type": "openapi",
       "vendor_validated": false
     },
+    "hubspot.tasks.create": {
+      "api_reference": "POST /crm/v3/objects/tasks",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/hubspot.py:195",
+      "style": "rest",
+      "base_url": "https://api.hubapi.com",
+      "vendor_validated": false
+    },
     "hubspot.notes.delete": {
       "api_reference": "DELETE /crm/v3/objects/notes/{note_id}",
       "provenance": "dedicated",
@@ -3142,6 +3150,22 @@
       "base_url": "https://api.hubapi.com",
       "vendor_contract": "https://api.hubspot.com/public/api/spec/v1/specs",
       "vendor_contract_type": "openapi",
+      "vendor_validated": false
+    },
+    "hubspot.tasks.prepare": {
+      "api_reference": "GET /crm/v3/objects/companies/{company_id}",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/hubspot.py:732",
+      "style": "rest",
+      "base_url": "https://api.hubapi.com",
+      "vendor_validated": false
+    },
+    "hubspot.tasks.get": {
+      "api_reference": "GET /crm/v3/objects/tasks/{task_id}",
+      "provenance": "dedicated",
+      "source": "backend/app/connectors/hubspot.py:206",
+      "style": "rest",
+      "base_url": "https://api.hubapi.com",
       "vendor_validated": false
     },
     "hubspot.tickets.search": {
@@ -5911,6 +5935,16 @@
       "vendor_contract_type": "openapi",
       "vendor_validated": false,
       "note": "Issued by the Stripe Python SDK."
+    },
+    "stripe.subscriptions.renewal": {
+      "api_reference": "GET /v1/subscriptions/{subscription_id}",
+      "provenance": "manual_verified",
+      "source": "backend/app/connectors/stripe_api.py:134 (stripe.Subscription.retrieve)",
+      "base_url": "https://api.stripe.com",
+      "vendor_contract": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
+      "vendor_contract_type": "openapi",
+      "vendor_validated": false,
+      "note": "Issued by the Stripe Python SDK. Also lists the customer's subscriptions and invoices."
     },
     "stripe.subscriptions.update": {
       "api_reference": "POST /v1/subscriptions/{subscription_id}",

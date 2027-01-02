@@ -75,6 +75,8 @@ VENDOR_DEFINITIONS: tuple = (
             action("hubspot", "companies.get", "Get company", tier="v1", kind="read", scope_suffix="companies:read", idempotent=True),
             action("hubspot", "tickets.search", "Search tickets", tier="v1", kind="read", scope_suffix="tickets:read", idempotent=True),
             action("hubspot", "tickets.get", "Get ticket", tier="v1", kind="read", scope_suffix="tickets:read", idempotent=True),
+            action("hubspot", "tasks.prepare", "See the task that would be made for a company's owner", tier="v1", kind="read", scope_suffix="companies:read", idempotent=True),
+            action("hubspot", "tasks.get", "Get task", tier="v1", kind="read", scope_suffix="tasks:read", idempotent=True),
             action("hubspot", "owners.list", "List owners", tier="v1", kind="read", scope_suffix="owners:read", idempotent=True),
             action("hubspot", "pipelines.list", "List deal pipelines", tier="v1", kind="read", scope_suffix="pipelines:read", idempotent=True),
             action("hubspot", "contacts.list", "List recent contacts", tier="v1", kind="read", scope_suffix="contacts:read", idempotent=True),
@@ -159,6 +161,7 @@ VENDOR_DEFINITIONS: tuple = (
             action("hubspot", "deals.create", "Create deal", tier="v2", kind="write", scope_suffix="deals:write", destructive=True),
             action("hubspot", "deals.update", "Update deal", tier="v2", kind="write", scope_suffix="deals:write", destructive=True),
             action("hubspot", "deals.delete", "Delete deal", tier="v2", kind="write", scope_suffix="deals:write", destructive=True, requires_approval=True),
+            action("hubspot", "tasks.create", "Create task for a company", tier="v2", kind="write", scope_suffix="tasks:write", destructive=True),
             action("hubspot", "notes.create", "Create note", tier="v2", kind="write", scope_suffix="notes:write", destructive=True),
             action("hubspot", "notes.delete", "Delete note", tier="v2", kind="write", scope_suffix="notes:write", destructive=True, requires_approval=True),
             action(
@@ -801,6 +804,7 @@ VENDOR_DEFINITIONS: tuple = (
         v1=(
             action("stripe", "invoices.list", "List invoices", tier="v1", kind="read", scope_suffix="invoices:read", idempotent=True),
             action("stripe", "subscriptions.get", "Get subscription", tier="v1", kind="read", scope_suffix="subscriptions:read", idempotent=True),
+            action("stripe", "subscriptions.renewal", "See whether a subscription renewed on its date", tier="v1", kind="read", scope_suffix="subscriptions:read", idempotent=True),
             action("stripe", "subscriptions.list", "List subscriptions", tier="v1", kind="read", scope_suffix="subscriptions:read", idempotent=True),
             action("stripe", "customers.get", "Get customer", tier="v1", kind="read", scope_suffix="customers:read", idempotent=True),
         ),

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import os
 from time import monotonic
@@ -144,7 +145,7 @@ def briefing_for_org(client: Any, settings: Settings, org_id: str, sweep_id: str
     except Exception as exc:  # noqa: BLE001 — comparing campaigns with sales must not cost the rest of the briefing.
         logger.warning("campaign comparison failed error=%s", type(exc).__name__)
         compared = _uncompared()
-    renewals = _renewals(client, settings, org_id, readings, {str(c["vendor"]) for c in connected if c.get("executable")}, now)
+    renewals = _renewals(client, settings, org_id, readings, connected, now)
     deliveries = _deliveries(client, org_id, readings, now)
     try:
         return assess(readings, now=now, not_supported=not_supported, compared=compared, renewals=renewals, deliveries=deliveries)
@@ -189,7 +190,38 @@ def _campaigns_and_sales(settings: Settings, org_id: str, readings: list[Any], n
     return asyncio.run(compare())
 
 
-def _renewals(client: Any, settings: Settings, org_id: str, readings: list[Any], connected: set[str], now: datetime) -> dict[str, Any] | None:
+def _company_finder(client: Any, settings: Settings, org_id: str, connected: list[dict[str, Any]]) -> Callable[[str], dict[str, Any] | None] | None:
+    """Which one company in HubSpot has a web address, and whether someone looks after it. None without exactly one HubSpot account to ask."""
+    from app.services.business_assessment_reads import ACTOR, in_use
+    from app.services.sealed_read_execution import invoke_compiled_read
+    from app.services.tool_types import ToolContext
+
+    ours = [c for c in connected if c["vendor"] == "hubspot" and in_use(c)]
+    if len(ours) != 1 or not ours[0].get("executable"):
+        return None
+    link = str(ours[0]["id"])
+    ctx = ToolContext(settings=settings, client=client, org_id=org_id, actor_id=ACTOR, environment_name="production", connector_id=link)
+
+    def find(domain: str) -> dict[str, Any] | None:
+        try:
+            got = invoke_compiled_read(ctx, "hubspot.companies.search", {
+                "connector_id": link, "limit": 2, "properties": ["name", "domain", "hubspot_owner_id"],
+                "filter_groups": [{"filters": [{"propertyName": "domain", "operator": "EQ", "value": domain}]}]})
+        except Exception as exc:  # noqa: BLE001 — who is due doesn't depend on this.
+            logger.warning("company lookup failed error=%s", type(exc).__name__)
+            raise LookupError("HubSpot couldn't be read") from None
+        rows = (got.data or {}).get("results") if got.success else None
+        if not isinstance(rows, list):
+            raise LookupError("HubSpot couldn't be read")
+        if len(rows) != 1 or not rows[0].get("id"):
+            return None  # None, or two: which one is meant can't be told.
+        told = rows[0].get("properties") or {}
+        return {"id": str(rows[0]["id"]), "connector": link, "name": told.get("name"), "owner": bool(told.get("hubspot_owner_id"))}
+
+    return find
+
+
+def _renewals(client: Any, settings: Settings, org_id: str, readings: list[Any], connected: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
     """Who is due to renew, and how the customers an earlier briefing listed turned out."""
     from app.services.recommendation_quality_engine import RecommendationQualityEngine
     from app.services.renewals import DUE_DAYS, SETTLED_DAYS, investigate_renewals, last_list
@@ -198,7 +230,8 @@ def _renewals(client: Any, settings: Settings, org_id: str, readings: list[Any],
         return None
     try:
         rows = _kept_lists(client, org_id, "renewals", now, DUE_DAYS + SETTLED_DAYS + 45)
-        return asyncio.run(investigate_renewals(readings, now=now, org_id=org_id, connected=connected, ranker=RecommendationQualityEngine(settings), earlier=last_list(rows, now)))
+        return asyncio.run(investigate_renewals(readings, now=now, org_id=org_id, connected={str(c["vendor"]) for c in connected if c.get("executable")}, ranker=RecommendationQualityEngine(settings),
+                                               earlier=last_list(rows, now), find_company=_company_finder(client, settings, org_id, connected)))
     except Exception as exc:  # noqa: BLE001 — neither must this.
         logger.warning("renewals failed error=%s", type(exc).__name__)
         return _not_worked_out()

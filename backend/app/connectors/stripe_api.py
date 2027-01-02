@@ -110,9 +110,11 @@ def list_invoices(
     return result.to_dict() if hasattr(result, "to_dict") else dict(result)
 
 
-def list_subscriptions(api_key: str, *, stripe_account: str | None = None, limit: int = 10, starting_after: str | None = None) -> dict[str, Any]:
+def list_subscriptions(api_key: str, *, stripe_account: str | None = None, customer_id: str | None = None, limit: int = 10, starting_after: str | None = None) -> dict[str, Any]:
     """Ended ones too, each with its customer's name and email."""
     params: dict[str, Any] = {"limit": max(1, min(int(limit), 100)), "status": "all", "expand": ["data.customer"]}
+    if customer_id:
+        params["customer"] = customer_id
     if starting_after:
         params["starting_after"] = starting_after
     try:

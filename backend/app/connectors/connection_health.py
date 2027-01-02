@@ -129,6 +129,10 @@ def _resolve_connector_auth_status_uncached(
         return odoo_connection_auth_status(
             client, org_id, connector_id, settings, environment_name=environment_name
         )
+    if vendor == "stripe":
+        from app.services.tool_service import stripe_connection_auth_status
+
+        return stripe_connection_auth_status(client, org_id, connector_id, settings)
     if vendor == "apollo":
         from app.services.apollo_tools import apollo_connection_auth_status
 

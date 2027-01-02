@@ -763,6 +763,8 @@ def assess(readings: list[Reading], *, now: datetime, not_supported: list[str] |
 
 def without_removed_apps(briefing: dict[str, Any], connected: set[str]) -> dict[str, Any]:
     """An earlier briefing as it may be shown now. An app removed since takes its records, figures and findings with it."""
+    if any((d.get("company") or {}).get("connector", "") not in {"", *connected} for d in (briefing.get("renewals") or {}).get("due") or []):  # And the customer's company in it.
+        briefing = {**briefing, "renewals": {**briefing["renewals"], "due": [d if (d.get("company") or {}).get("connector") in connected else {k: v for k, v in d.items() if k != "company"} for d in briefing["renewals"]["due"]]}}
     rows = [x for a in briefing["coverage"]["areas"] for x in a["apps"] if x.get("connector")]
     gone: dict[str, str] = {}
     for x in rows:  # An app read for two things has a name for each. Its first is the app's own.

@@ -308,12 +308,16 @@ def _check(key: str, ok: bool | None, detail: str = "", **extra: Any) -> dict[st
     return {"key": key, "label": label, "status": "n/a" if ok is None else ("pass" if ok else "fail"), "detail": detail, **extra}
 
 
-def _simulate_play_write(store: Any, play_key: str, action: str, record_id: str, *, run_no: int) -> None:
+def _simulate_play_write(store: Any, play_key: str, recipe: Any, record_id: str, *, run_no: int) -> None:
     """A Play-bound workflow run that wrote one record, through the production ACTIONED writer."""
     from uuid import uuid4
 
     from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
 
+    action = recipe.match_actions[0]
+    # Where the record is known from the run's earlier read and not from its write, that read comes first.
+    read = [{"success": True, "invoke_action": recipe.read_action, "evidence_connector_id": "fixture",
+             "measured_by": {path.removeprefix("measured_by."): record_id for path in (*recipe.record_tokens.values(), *recipe.record_id_fields)}}] if recipe.record_from_evidence else []
     run_id = str(uuid4())
     store.table("workflow_runs").insert(
         {"id": run_id, "org_id": _CERT_ORG, "parameters": {"play": {"key": play_key, "version": "1", "run_id": f"cert-{run_no}"}}}
@@ -326,6 +330,7 @@ def _simulate_play_write(store: Any, play_key: str, action: str, record_id: str,
         workflow_id=str(uuid4()),
         metadata={
             "connector_output_refs": [
+                *read,
                 {"success": True, "invoke_action": action, "entity_id": record_id, "id": record_id, "params_ids": {"id": record_id}}
             ]
         },
@@ -451,7 +456,7 @@ def certify_outcome_contract(pack: Any) -> dict[str, Any]:
         plays = [p for p in config.plays if metric_keys & set(p.kpi_keys)] or list(config.plays[:1])
         for play in plays[:2]:  # a second Play on the same record exercises attribution
             run_no += 1
-            _simulate_play_write(store, play.key, recipe.match_actions[0], str(fixtures[recipe.key]["record_id"]), run_no=run_no)
+            _simulate_play_write(store, play.key, recipe, str(fixtures[recipe.key]["record_id"]), run_no=run_no)
     later = now + timedelta(hours=max([r.measure_after_hours for r in recipes] or [0]) + 1)
     first = measure_pending_play_results(store, org_id=_CERT_ORG, reader=_fixture_reader(fixtures), now=later)
     second = measure_pending_play_results(store, org_id=_CERT_ORG, reader=_fixture_reader(fixtures), now=later)

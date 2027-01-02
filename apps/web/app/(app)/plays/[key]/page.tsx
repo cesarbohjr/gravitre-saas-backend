@@ -125,7 +125,8 @@ export default function PlayDetailPage() {
 
 function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identity: ApprovalWorkspaceIdentity }) {
   const { scope } = useActiveWorkspaceScope(identity)
-  const briefingId = useSearchParams().get("briefing")
+  const search = useSearchParams()
+  const briefingId = search.get("briefing")
   const setupBusy = useRef(false)
   const [savingSetup, setSavingSetup] = useState(false)
   const onSavingChange = (saving: boolean) => {
@@ -219,7 +220,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
                 <div className="min-w-0 space-y-5">
                   {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
                   {scope && installation.data && !installation.error
-                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} briefingId={briefingId} />
+                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} briefingId={briefingId} briefingItem={search.get("item")} />
                     : null}
                   <PlayResults playKey={data.play.key} rows={outcomes} unavailable={Boolean(outcomesError)} loading={!outcomesData && !outcomesError} />
                 </div>

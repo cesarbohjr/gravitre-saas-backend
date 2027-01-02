@@ -5,10 +5,12 @@ so a later one counts the same customers: a date moved since, a finished task or
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from app.services.business_assessment import MAX_RECORDS_SHOWN, Reading, _past, count, moment
+from app.services.business_assessment_reads import _stripe, _subscription
 
 DUE_DAYS = 30
 OLD_TICKET_DAYS = 7
@@ -23,7 +25,9 @@ DEFINITION = {
 }
 RANKER, CHURN = "recommendation_ranker", "churn_risk_scorer"
 NO_CHANGE, FOLLOW_UP, OUTREACH = "no_change", "follow_up", "outreach"
-PLAYS = {NO_CHANGE: "renewals_no_change", FOLLOW_UP: "renewal-readiness", OUTREACH: "churn-risk-intervention"}
+FOLLOW_UP_PLAY = "renewals_follow_up"
+PLAYS = {NO_CHANGE: "renewals_no_change", FOLLOW_UP: FOLLOW_UP_PLAY, OUTREACH: "churn-risk-intervention"}
+MAX_LOOKED_UP = 10
 # Mail anyone can have, whatever follows the name: yahoo.com and yahoo.co.uk. Leaving out a company that has such a name costs a match, not a mistake.
 _ANYONES = set("""gmail googlemail outlook hotmail live msn yahoo ymail rocketmail icloud me mac aol aim proton protonmail pm gmx web mail email fastmail hey duck tuta tutanota zoho yandex inbox
     qq 163 126 yeah sina foxmail naver daum hanmail nate rediffmail comcast verizon att sbcglobal bellsouth cox charter spectrum earthlink juno btinternet btopenworld sky virginmedia talktalk ntlworld blueyonder
@@ -84,6 +88,20 @@ def _how_it_went(due: dict[str, Any], plans: dict[tuple[str, str], dict[str, Any
     return next((x for x in ("ended", "unknown", "pending") if x in said), "renewed")
 
 
+def one_renewal(raw: dict[str, Any], others: list[dict[str, Any]], invoices: list[dict[str, Any]], *, due: datetime, now: datetime, followed_up: datetime | None = None) -> dict[str, Any]:
+    """One plan's renewal by what billing says now, told as the lists above tell it. ``due`` is the date it was first due, whatever it was moved to.
+    ``open``: it can still be followed up, so its date hasn't passed or been moved."""
+    plan = _subscription(raw)
+    if not plan:
+        return {"state": "unknown", "open": False}
+    mine = [s for s in map(_subscription, others) if s]
+    bills = [b for b in map(_stripe, invoices) if b]
+    state = _how_it_went({"connector": "", "plans": [{"id": plan["id"], "due": due.isoformat()}]}, {("", plan["id"]): plan}, mine, bills, now)
+    still = state == "pending" and plan["state"] in {"active", "late"} and now < due and plan["until"] is not None and abs(plan["until"] - due) <= timedelta(days=1)
+    # Followed up once its date had passed, whatever billing says isn't this follow-up's result.
+    return {"state": "after_due" if followed_up and followed_up >= due else state, "open": still}
+
+
 def _tally(some: list[str]) -> dict[str, int]:
     return {k: some.count(k) for k in ("renewed", "ended", "pending", "unknown")} | {"total": len(some)}
 
@@ -114,7 +132,7 @@ def stopped(why: list[str]) -> dict[str, Any]:
 
 def _options(risky: list[dict[str, Any]], connected: set[str]) -> list[dict[str, Any]]:
     """What could be done, each with the Play that does it. One whose apps aren't connected is advice only."""
-    needs = {NO_CHANGE: [], FOLLOW_UP: [{"stripe"}, {"hubspot", "salesforce"}], OUTREACH: [{"stripe"}, {"intercom", "gmail", "zendesk", "freshdesk"}]}
+    needs = {NO_CHANGE: [], FOLLOW_UP: [{"stripe"}, {"hubspot"}], OUTREACH: [{"stripe"}, {"intercom", "gmail", "zendesk", "freshdesk"}]}
     only_money = sum(d["reasons"] == ["unpaid"] for d in risky)
     score = {NO_CHANGE: 0.5,
              FOLLOW_UP: 0.6 if len(risky) > only_money else 0.55 if risky else 0.4,  # Someone should look before a customer with an open problem is written to.
@@ -122,8 +140,10 @@ def _options(risky: list[dict[str, Any]], connected: set[str]) -> list[dict[str,
     return [{"id": PLAYS[k], "play_key": PLAYS[k], "kind": k, "confidence": score[k], "advice_only": not all(some & connected for some in needs[k])} for k in (NO_CHANGE, FOLLOW_UP, OUTREACH)]
 
 
-async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id: str, connected: set[str], ranker: Any, earlier: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """``earlier`` is the list an older briefing kept, whose dates have passed. None when no billing app is connected."""
+async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id: str, connected: set[str], ranker: Any, earlier: dict[str, Any] | None = None,
+                               find_company: Callable[[str], dict[str, Any] | None] | None = None) -> dict[str, Any] | None:
+    """``earlier`` is the list an older briefing kept, whose dates have passed. None when no billing app is connected.
+    ``find_company`` says which one company in the CRM has a web address, and raises LookupError when it couldn't ask; that address isn't kept."""
     plans = [r for r in readings if r.kind == "subscriptions"]
     if not plans:
         return None
@@ -176,6 +196,25 @@ async def investigate_renewals(readings: list[Reading], *, now: datetime, org_id
                     "evidence": [x["id"] for x in [*overdue.get(who, []), *waiting.get(who, [])]][:2 * MAX_RECORDS_SHOWN]})
     due.sort(key=lambda d: (d["due"], d["id"]))
     risky = [d for d in due if d["reasons"]]
+    looked, unread = risky[:MAX_LOOKED_UP] if find_company else [], False
+    for d in looked:
+        own = {_domain(s["email"]) for s in accounts[(d["connector"], d["id"])] if s.get("email") and not _anyones(s["email"])}
+        # One company address on all its plans and on no other customer's, or nobody can say which company it is.
+        if len(own) == 1 and len(people["@" + next(iter(own))]) == 1:
+            try:
+                company = find_company(next(iter(own)))  # type: ignore[misc]
+            except LookupError:
+                unread = True
+                break
+            if company:
+                d["company"] = company
+    if unread:
+        text.append("HubSpot couldn't be read, so a follow-up may not be offered for every customer who needs one. Refresh to try again.")
+    elif nobody := sum(not d.get("company", {}).get("owner") for d in looked):
+        text.append(f"{count(nobody, 'customer')} who {'needs' if nobody == 1 else 'need'} a look couldn't be tied to one company with an owner in HubSpot, so a follow-up can't be asked for here.")
+
+    if find_company and len(risky) > MAX_LOOKED_UP:
+        text.append(f"Only the first {MAX_LOOKED_UP} of the {len(risky)} customers who need a look were looked up in HubSpot.")
 
     last = None
     if not partly:  # Counted in part, customers who renewed would look gone.

@@ -93,7 +93,7 @@ describe("First governed Play start safeguard", () => {
 })
 
 describe("A Play that takes its values from the business briefing", () => {
-  const show = (briefingId: string | null) => act(async () => root.render(<PlayRunControl playKey="marketing_to_sales_move_budget" workspaceKey="k" installation={INSTALL} readiness={{ act_with_approval_ready: true }} scope={scope} setupBusy={false} canStart={() => true} briefingId={briefingId} />))
+  const show = (briefingId: string | null, playKey = "marketing_to_sales_move_budget", briefingItem: string | null = null) => act(async () => root.render(<PlayRunControl playKey={playKey} briefingItem={briefingItem} workspaceKey="k" installation={INSTALL} readiness={{ act_with_approval_ready: true }} scope={scope} setupBusy={false} canStart={() => true} briefingId={briefingId} />))
 
   it("isn't started without one, and says where it starts", async () => {
     await show(null)
@@ -110,8 +110,18 @@ describe("A Play that takes its values from the business briefing", () => {
     await show("b-1")
     expect(container.textContent).toContain("The amount and campaigns are those of your latest briefing.")
     await click(button())
-    expect(state.start).toHaveBeenCalledWith("marketing_to_sales_move_budget", INSTALL.id, scope, "b-1")
+    expect(state.start).toHaveBeenCalledWith("marketing_to_sales_move_budget", INSTALL.id, scope, "b-1", null)
     expect(container.textContent).toContain("Its result can be counted from 30 January.")
     expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+
+  it("says which customer a follow-up is for, and never without a briefing", async () => {
+    state.start.mockResolvedValue(null)
+    await show(null, "renewals_follow_up", "sub_1")
+    expect(button().disabled).toBe(true)
+    await show("b-1", "renewals_follow_up", "sub_1")
+    expect(container.textContent).toContain("The customer, the date and the text of the task are those of your latest briefing.")
+    await click(button())
+    expect(state.start).toHaveBeenCalledWith("renewals_follow_up", INSTALL.id, scope, "b-1", "sub_1")
   })
 })

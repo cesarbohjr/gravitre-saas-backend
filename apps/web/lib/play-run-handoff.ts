@@ -2,7 +2,13 @@ import { apiFetch } from "@/lib/fetcher"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 /** Plays whose values come from the business briefing that suggested them, so they start only from there. */
-export const startsFromBriefing = (playKey: string): boolean => playKey === "marketing_to_sales_move_budget"
+const FROM_BRIEFING: Record<string, string> = {
+  marketing_to_sales_move_budget: "The amount and campaigns are those of your latest briefing.",
+  renewals_follow_up: "The customer, the date and the text of the task are those of your latest briefing.",
+}
+export const startsFromBriefing = (playKey: string): boolean => playKey in FROM_BRIEFING
+/** What the briefing decides for such a Play, in words. */
+export const takenFromBriefing = (playKey: string): string => FROM_BRIEFING[playKey] ?? ""
 
 export type PlayOperatingMode = "OBSERVE" | "RECOMMEND" | "ACT WITH APPROVAL" | "ACT WITHIN POLICY"
 export type PlayInstallation = { id: string; goalId?: string | null; operatingMode: PlayOperatingMode; status: string }
@@ -93,6 +99,6 @@ export async function savePlaySetup(
   return saved
 }
 
-export async function startPlayWithApproval(playKey: string, installationId: string, scope: RequestWorkspaceScope, briefingId: string | null = null) {
-  return parsePlayRunHandoff(await playMutation(playDetailEndpoint(playKey, "runs"), "POST", { installationId, ...(briefingId ? { briefingId } : {}) }, scope))
+export async function startPlayWithApproval(playKey: string, installationId: string, scope: RequestWorkspaceScope, briefingId: string | null = null, briefingItem: string | null = null) {
+  return parsePlayRunHandoff(await playMutation(playDetailEndpoint(playKey, "runs"), "POST", { installationId, ...(briefingId ? { briefingId, ...(briefingItem ? { briefingItem } : {}) } : {}) }, scope))
 }
