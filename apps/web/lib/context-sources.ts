@@ -83,3 +83,52 @@ export function parseContextSources(value: unknown): ContextSourcesSummary | nul
     freshnessChecked: row.freshnessChecked === true,
   }
 }
+
+/** The tools whose results are sources. */
+export const SOURCE_TOOLS = ["searchKnowledgeBase", "searchWeb", "web_search"]
+
+const KNOWN: Record<string, { name: string; kind: string }> = {
+  memory: { name: "Agent memory", kind: "Memory" },
+  graph: { name: "Knowledge graph", kind: "Org memory" },
+  glossary: { name: "Company definitions", kind: "Org memory" },
+}
+
+/**
+ * The sources of an answer for the desktop, phone and side panel: the record sent with it, and what its searches
+ * found. Chat's default path sends no record, so there the searches are all that says where an answer came from.
+ */
+export function answerSources(record: unknown, searches: unknown[]): ContextSourcesSummary | null {
+  const sent = parseContextSources(record)
+  const used = (sent?.used ?? []).map((u) => ({ ...u }))
+  const before = used.length
+  for (const search of searches) {
+    const found = search && typeof search === "object" ? (search as { results?: unknown; sources?: unknown }) : {}
+    for (const item of Array.isArray(found.results) ? found.results : Array.isArray(found.sources) ? found.sources : []) {
+      if (!item || typeof item !== "object") continue
+      const row = item as Record<string, unknown>
+      const background = KNOWN[str(row.kind)]
+      if (background) {
+        // The record already says which memory and definitions were used.
+        if (!before && !used.some((u) => u.name === background.name)) used.push({ ...background })
+        continue
+      }
+      const passage = str(row.passageId)
+      const page = str(row.url)
+      const url = /^https?:\/\//.test(page) ? page : ""
+      const own = Boolean(passage || str(row.sourceId))
+      // A page or an app's record opens at its own words. A document of the workspace opens at its passage or not at all.
+      const text = passage || (own && !url) ? "" : str(row.snippet) || str(row.excerpt)
+      if (!own && !text && !url) continue
+      if (passage && used.some((u) => u.passages?.includes(passage))) continue
+      const name = str(row.title) || "Source"
+      const kind = row.kind === "intelligence_pack" ? "Intelligence pack" : own ? "Your knowledge" : "Web"
+      const opens: Pick<ContextSourceUsed, "passages" | "texts"> = passage ? { passages: [passage] } : text ? { texts: [text] } : {}
+      const same = used.find((u) => u.name === name && (u.url ?? "") === (passage ? "" : url) && Boolean(u.passages) === Boolean(passage))
+      if (!same) used.push({ name, kind, ...opens, ...(url && !passage ? { url } : {}) })
+      else if (passage) same.passages = [...same.passages!, passage]
+      else if (text && !same.texts?.includes(text)) same.texts = [...(same.texts ?? []), text]
+    }
+  }
+  if (!used.length) return sent
+  return { summary: sent?.summary ?? "", skipped: [], ...sent, used, usedCount: (sent?.usedCount ?? before) + used.length - before }
+}

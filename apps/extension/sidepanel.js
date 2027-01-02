@@ -969,7 +969,7 @@ async function send(raw, opts = {}) {
     const r = res.result || {}
     if (r.conversationId) state.conversationId = r.conversationId
     reply.text = String(r.answer || "")
-    reply.sources = r.contextSources || null
+    reply.sources = window.GvAnswerSources(r.contextSources, r.searches || [])
     if (r.needsHandoff && r.openInGravitreUrl) reply.handoffUrl = r.openInGravitreUrl
     if (r.pendingTask) reply.plan = chatPlan(r.pendingTask)
     if (r.pendingTask) void linkPlanToApproval(reply)

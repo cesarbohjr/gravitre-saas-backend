@@ -1,12 +1,13 @@
 import { useEffect, useImperativeHandle, useState, type Ref } from "react"
 import { createRoot } from "react-dom/client"
 import { flushSync } from "react-dom"
+import { answerSources } from "../../lib/context-sources"
 import { briefingQuestion, connectPath, goalPath } from "./briefing-model"
 import { BusinessBriefingView } from "./briefing-view"
 import { useBriefing, type BriefingApi } from "./use-briefing"
 
 /**
- * The briefing in the browser extension's side panel. The extension has no build of its own, so
+ * The briefing in the browser extension's side panel, and how the panel reads an answer's sources. The extension has no build of its own, so
  * scripts/build-extension-briefing.mjs turns this file and what it imports into apps/extension/briefing.js.
  */
 type Logo = { src: string; srcDark: string; lightPlate: boolean; darkPlate: boolean } | null
@@ -75,4 +76,4 @@ function mount(el: HTMLElement, host: Host, dark: boolean) {
   return { theme: show, question: (ask: string) => handle.current?.question(ask) ?? ask, stop: () => root.unmount() }
 }
 
-Object.assign(window, { GvBriefing: { mount } })
+Object.assign(window, { GvBriefing: { mount }, GvAnswerSources: answerSources })

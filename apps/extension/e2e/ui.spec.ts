@@ -305,6 +305,18 @@ const ask = async (page: Page, text: string) => {
   await page.getByLabel("Message").press("Enter")
 }
 
+test("an answer without a record of sources lists what its searches found", async ({ page }) => {
+  const errors = await openChat(page)
+  answers.push({ wait: Promise.resolve(), body: { answer: "Pro is $40.", conversationId: "c1", contextSources: null, searches: [{ results: [{ title: "Price list", url: "https://example.com/prices", snippet: "Pro is $40 a month." }, { title: "Team notes", sourceId: "s1" }] }] } })
+  await ask(page, "What does Pro cost?")
+  await page.getByText("1 source · 1 also used").click()
+  await page.getByText("Price list · Web").click()
+  await expect(page.getByText("Pro is $40 a month.")).toBeVisible()
+  await expect(page.getByRole("link", { name: "Open page" })).toHaveAttribute("href", "https://example.com/prices")
+  await expect(page.getByText("Team notes · Your knowledge")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test("chat in the side panel: start, work, answer and approval", async ({ page }) => {
   const errors = await openChat(page)
   await expect(page.getByRole("heading", { name: "What can I do for you?" })).toBeVisible()
