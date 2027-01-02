@@ -117,8 +117,9 @@ def number(value: Any) -> float | None:
 
 def money(value: float, currency: str | None) -> str:
     """A few currencies by their sign, the rest by their name after the number. An app that named none gets a plain number."""
+    places = 2 if 0 < abs(value) < 1 else 0  # Forty cents isn't nothing.
     sign = {"USD": "$", "EUR": "€", "GBP": "£"}.get(currency or "")
-    return f"{'-' if value < 0 else ''}{sign}{abs(value):,.0f}" if sign else f"{value:,.0f} {currency or ''}".strip()
+    return f"{'-' if value < 0 else ''}{sign}{abs(value):,.{places}f}" if sign else f"{value:,.{places}f} {currency or ''}".strip()
 
 
 def count(n: int, one: str, many: str | None = None) -> str:
@@ -289,9 +290,10 @@ def _tickets(w: _Work, r: Reading) -> None:
     topic, times = next(((t, n) for t, n in subjects.most_common() if t), ("", 0))
     if times >= 3 and times / len(this) >= 0.25:
         same = [t for t in this if _topic(t.get("name")) == topic]
-        w.finding(r, "same_subject", "opportunity", f"{times} new tickets are about the same thing", f"Their subjects read like “{same[0]['name']}”.",
-                  "Fixing the cause once saves answering it each time.", metrics=[m for m in (new,) if m], records=_shown(same, date="created"), size=times / len(this),
-                  short="repeat tickets", noun="ticket", chart=_share(times, len(this), "new tickets", ("About this", "About other things")),
+        seen = new or w.metric(r, "new_tickets_read", "New tickets read", len(this), "count", "New tickets among the ones that were read. There may be more.", part=True)
+        w.finding(r, "same_subject", "opportunity", f"{'' if new else 'At least '}{times} new tickets are about the same thing", f"Their subjects read like “{same[0]['name']}”.",
+                  "Fixing the cause once saves answering it each time.", metrics=[seen], records=_shown(same, date="created"), size=times / len(this),
+                  short="repeat tickets", noun="ticket", chart=_share(times, len(this), "new tickets" if new else "new tickets read", ("About this", "About other things")),
                   goal={"text": f"Find what is behind the {times} tickets about the same thing in {r.label}", "metric": f"Tickets like “{same[0]['name']}” in {WINDOW_DAYS} days", "baseline": times, "target": 0,
                         "unit": "tickets", "days": WINDOW_DAYS, "needs": [r.label]})
 
@@ -375,7 +377,7 @@ def _ads(w: _Work, r: Reading) -> None:
         w.finding(r, "clicks_not_conversions", "conflict", "Clicks are up but conversions are down",
                   f"Clicks went from {clicks['before']:,.0f} to {clicks['value']:,.0f}, conversions from {wins['before']:,.0f} to {wins['value']:,.0f}.",
                   "More interest isn't turning into results. These records don't show why.", metrics=[clicks, wins], urgency=2, size=abs(wins["change"]),
-                  short="clicks that don't convert", noun="campaign", order="Largest drop first",
+                  goal=_back(r, "conversions", wins["value"], wins["before"], "conversions"), short="clicks that don't convert", noun="campaign", order="Largest drop first",
                   chart=_compare([(f"Conversions, last {WINDOW_DAYS} days", wins["value"]), (f"Conversions, {WINDOW_DAYS} days before", wins["before"])]),
                   records=_shown([{**c, "name": f"{c['name']}: {c['before']:,.0f} to {c['now']:,.0f} conversions"} for c in fell]))
 

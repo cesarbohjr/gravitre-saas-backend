@@ -66,6 +66,29 @@ describe("what the briefing says", () => {
     expect(teaser({ briefing: null, latest_sweep: null, readiness: { connector_count: 2 } })).toContain("Get your first briefing")
   })
 
+  it("doesn't call a company with no recent records healthy, or say its apps are empty", () => {
+    const row = (app: string, label: string) => ({ app, label, state: "checked", records: 0, counted: `0 records`, reason: null })
+    const own = { app: "gravitre", label: "Gravitre workflows", state: "checked", records: 34, counted: "34 workflow runs", reason: null }
+    const empty: BusinessBriefing = { ...briefing, complete: true, findings: [], recommendations: [], metrics: [], coverage: { connected_but_not_read: [], areas: [{ area: "sales", label: "Sales", state: "checked", apps: [row("hubspot", "HubSpot")] }, { area: "finance", label: "Finance", state: "checked", apps: [row("quickbooks", "QuickBooks")] }, { area: "operations", label: "Operations", state: "checked", apps: [own] }] } }
+    const v = view(empty)
+    expect([v.title, v.lead]).toEqual(["There were no recent records to look at", "Nothing stood out in 34 workflow runs. That covers only what was read. There were no recent records to look at in HubSpot and QuickBooks."])
+    expect(v.areas.map((a) => a.status)).toEqual(["No recent records", "No recent records", "Nothing stood out"])
+  })
+
+  it("says on every finding, on every layout, that it was observed, and that leaving it is a choice", () => {
+    for (const layout of ["wide", "narrow", "desktop"] as const) {
+      const html = renderToStaticMarkup(<BusinessBriefingView view={view()} layout={layout} logo={() => null} actions={{} as BriefingActions} />)
+      expect(html.match(/Observed in your records/g)?.length, layout).toBe(briefing.findings.length)
+      for (const f of briefing.findings) if (html.includes(f.why.replaceAll("'", "&#x27;"))) expect(html.slice(0, html.indexOf(f.why.replaceAll("'", "&#x27;"))), `${layout} ${f.id}`).toMatch(/Observed in your records<\/span><p[^>]*>$/) // It speaks for the figures, so it comes before the opinion.
+      expect(html, layout).toContain("You can leave all of this as it is.")
+    }
+  })
+
+  it("says a score of messages is Gravitre's own reading", () => {
+    const scored = { ...briefing, metrics: briefing.metrics.map((m) => ({ ...m, unit: "score" })) } as BusinessBriefing
+    expect(view(scored).others[0].basis).toBe("Observed in your customers’ messages, scored by Gravitre")
+  })
+
   it("marks a finding that only part of an app stands behind", () => {
     const [first, ...others] = briefing.findings
     const v = view({ ...briefing, findings: [{ ...first, confidence: "partial" }, ...others.map((f) => ({ ...f, confidence: "measured" as const }))] })
@@ -88,7 +111,7 @@ describe("what the briefing says", () => {
   })
 
   it("never shows an unknown figure as 0, and keeps a currency it was given", () => {
-    expect([amount(null, "money", "USD"), amount(0, "money", "USD"), amount(1 / 3, "share"), amount(20000, "money", ""), amount(90, "money", "EUR"), amount(90, "money", "CHF")]).toEqual(["Not known", "$0", "33%", "20,000", "€90", "90 CHF"])
+    expect([amount(null, "money", "USD"), amount(0, "money", "USD"), amount(0.4, "money", "USD"), amount(1 / 3, "share"), amount(20000, "money", ""), amount(90, "money", "EUR"), amount(90, "money", "CHF")]).toEqual(["Not known", "$0", "$0.40", "33%", "20,000", "€90", "90 CHF"])
     expect(change({ ...briefing.metrics[0], unit: "count", before: null })).toBeNull()
   })
 

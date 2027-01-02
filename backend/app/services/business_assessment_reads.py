@@ -258,6 +258,9 @@ def _read(source: Source, invoke: Callable[[str, dict[str, Any]], Any], now: dat
         for _ in range(MAX_PAGES):
             result = invoke(source.action, params)
             if not result.success and "INVALID_FIELD" in str(result.error_message) and source.plain:
+                if late():
+                    made.reason = "There wasn't time to read it."
+                    return made
                 params = source.plain(now)
                 result = invoke(source.action, params)
             if not result.success:

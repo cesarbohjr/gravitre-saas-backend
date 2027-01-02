@@ -143,6 +143,10 @@
 .bz-vs.bz-then div i{background:var(--bz-red)}.bz-vs.bz-then div+div i{background:var(--bz-idle)}
 .bz-vs.bz-then.bz-up div i{background:var(--bz-green-deep)}.bz-vs.bz-then.bz-up div+div i{background:var(--bz-idle)}
 .bz .bz-note{color:var(--bz-muted);font-size:13.5px;margin-bottom:18px}
+.bz .bz-note:has(+.bz-basis){margin-bottom:4px}
+.bz .bz-basis{display:block;color:var(--bz-muted);font-size:12px}
+.bz .bz-card .bz-basis{margin-bottom:8px}
+.bz .bz-start .bz-basis{color:#a9a9a2;margin-bottom:10px}
 .bz-foot{margin-top:auto;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
 .bz .bz-win{width:100%;margin-top:16px;display:flex;align-items:center;gap:16px;padding:16px 20px;border-radius:var(--bz-r);background:var(--bz-green-bg);border:1px solid var(--bz-green-ring)}
 .bz-win:first-child{margin-top:0}

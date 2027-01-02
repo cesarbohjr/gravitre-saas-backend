@@ -6348,12 +6348,12 @@ Limits:
 - Synthetic companies and stand-in apps only. Nothing was read from a real account.
 - The worker stays off by default (`INTELLIGENCE_OVERVIEW_SWEEP_WORKER_ENABLED`). While it is off, a request is refused and not counted.
 - Freshservice's list can't give every open ticket, so those figures cover tickets changed in the last 60 days and say so.
-- Messages are normally kept without saying which account they came from. They count while that app is in use. With two accounts of one app and only one in use, a message from the other may be quoted.
+- Messages are normally kept without saying which account they came from. They count only when that app has had one account since the messages began. Otherwise they are left out, and the briefing says so.
 - When an app is disconnected, its records are hidden from the earlier briefing but stay in the saved analysis. Whether to delete them is an owner decision.
 - An analysis that read nothing still counts as used. That is an owner decision too.
-- No notice is sent when a briefing is ready. The drafts mentioned here were replaced by the owner's own design, recorded below.
+- No notice is sent when a briefing is ready.
 
-Status: IMPLEMENTED and TESTED on synthetic data. A1 to A14 are not yet scored, and the Master Plan item stays OPEN.
+Status: IMPLEMENTED and TESTED on synthetic data. A1 to A14 had not been scored when this was written; the scores are in the next section. The Master Plan item stays OPEN.
 
 Hosted checks on the commit before this work, `17283958` (tree `884a10fe`), all passed: complete backend 53195739974, startup 53195739946, static 53195739945, web 53195739935, accessibility 53195739939.
 
@@ -6363,7 +6363,7 @@ Hosted checks on the commit before this work, `17283958` (tree `884a10fe`), all 
 
 Hosted checks on that commit, all passed: static 53209453423, web 53209453417, startup 53209453422, accessibility 53209453455, complete backend 53209453447, website Voice recovery 53209453500. Two jobs in them were skipped as configured: `screenshots` and the provider sandbox.
 
-**Fixes.** One commit answers all ten partly met criteria. Code review 250 held it on four points; 251 accepted it once they were fixed. During that work a ranking exception was added and then removed again, so findings keep one order. It has not been scored again yet.
+**Fixes.** Commits `4787058e` and `b5cbe190` were written for the ten partly met criteria. The second score below shows four of those still had a gap. Code review 250 held it on four points; 251 accepted it once they were fixed. During that work a ranking exception was added and then removed again, so findings keep one order.
 
 **The new design.** The owner supplied the design and asked for it to replace the earlier drafts. One component now draws the briefing everywhere:
 
@@ -6375,16 +6375,16 @@ Hosted checks on that commit, all passed: static 53209453423, web 53209453417, s
 | Browser side panel | The Briefing tab |
 
 - It shows five parts in one order: what needs attention, where to start, what else stood out, each area, and what was read. Reading, nothing to act on, every app failed and first visit each have their own state.
-- Read again, Talk it through, Make this a goal, See the records, Sign in again and Connect all act on the real service. Outside the website, a goal or a sign-in opens the website; no figure is put in the address.
+- Read again, Talk it through, Make this a goal, See the records, Sign in again and Connect each call the real route. The browser run used Read again and Make this a goal; the others are checked in component tests with stand-in actions. Outside the website, a goal or a sign-in opens the website; no figure is put in the address.
 - Only owners and admins get a briefing. The server decides that; the apps also don't offer it to members.
 - The side panel can't import the website's component, so it carries a built copy. A test fails while that copy is behind.
 
-**What review found.** Code review 252 held the design on four points: the phone could ask Chat the same question again after leaving and returning; the phone and side panel could say everything connected was read when it wasn't; the notice that an app had been removed was missing; and a page could give an all-clear when the only connected app couldn't be read. Review 253 held one of the fixes, because the website could stay on "Reading". Review 254 accepted the result. Every one of these now has a test.
+**What review found.** Code review 252 held the design on four points: the phone could ask Chat the same question again after leaving and returning; the phone and side panel could say everything connected was read when it wasn't; the notice that an app had been removed was missing; and a page could give an all-clear when the only connected app couldn't be read. Review 253 held one of the fixes, because the website could stay on "Reading". Review 254 accepted the result. Each of these now has a test. A related all-clear, for apps that hold no records, was missed here and found by the second score.
 
 | Check | Result |
 |---|---|
 | Full local stack, every events section | 101 of 101, on the code before the last fix |
-| Full local stack, briefing section, final code | 12 of 12. Three are new and use a real browser: the page follows a reading and shows what it says, its first advice fills in the goal form and saves nothing, and a member sees none of it |
+| Full local stack, briefing section, final code | 12 of 12. Three are new and use a real browser: the page shows a reading start and finish and then what it says (the name of the app being read is checked in unit tests and the server's answers, not seen in the browser), its first advice fills in the goal form and saves nothing, and a member sees none of it |
 | Website tests | 3,631 passed, 5 skipped |
 | Desktop, phone and side panel tests | 207, 339 and 13 passed |
 | Side panel in a browser, 400 and 320 pixels wide, light and dark | 24 passed, accessibility and keyboard included. Run before the last fix |
@@ -6399,4 +6399,18 @@ Limits:
 - A repeated-incident title still carries the service name from the incident app when it is sent to Chat.
 - No notice is sent when a briefing is ready.
 
-Status: IMPLEMENTED and TESTED on synthetic data. The Master Plan item stays OPEN. Still missing, beyond A1 to A14: qualifying the Nexus capabilities first, or a recorded reason for not using each; outside research; forecasts kept apart from facts; more depth in each department; expectations labelled independently; a goal followed through approval and refusal to a verified result; and measured cost.
+**Second score, on `af7a6227f4b197a1efc4fb1ed21e07a3fef339ce` (tree `0d6e58195094ebae42414c86a2e7d7f883abdee1`).** The same reviewer, with cases of its own: **9 of 14 met (A1 to A4, A9 to A12, A14)**; A5 to A8 and A13 partly. A5 had been met before and slipped with the new page's wording.
+
+| # | What was missing | Fixed by |
+|---|---|---|
+| A5 | Two connected apps with no records at all were titled "Nothing needs you right now" | The title needs a record from a connected app. Otherwise it says there were no recent records to look at, and so does each area |
+| A6 | With a list cut short, repeat tickets had no figure behind them | A "New tickets read" figure, marked partial, and a title that says "At least" |
+| A7 | Nobody could see that a finding was observed | "Observed in your records" on each finding, on every app, right after its figures. How customers sound says it was scored by Gravitre |
+| A8 | Clicks without conversions could not become a goal, and the line saying everything can be left was no longer shown | Both are there. The goal goes back to the conversions of the days before. Having a next step, this finding now comes before campaigns without a conversion |
+| A13 | Salesforce's second request didn't check the time first | It does. Google Ads still has no check between its own pages; they hold 10,000 rows, so one page normally ends the read |
+
+An amount under one unit of its currency is now shown with its cents; it was rounded to 0 before. These fixes have not been scored yet. Code review 255 held them on two points: the title first said the apps had no records, though most are asked only for recent ones, and the label first followed the opinion instead of the figures. Both were corrected.
+
+Run on these fixes: side panel in a browser 24 passed, desktop 207, phone 339, side panel 13, related backend tests 241 passed and 2 skipped. The full local stack was not run again; its results above are from before them.
+
+Status: IMPLEMENTED and TESTED on synthetic data. The Master Plan item stays OPEN. Missing beyond A1 to A14, and this may not be every item: qualifying the Nexus capabilities first, or a recorded reason for not using each; outside research; forecasts kept apart from facts; more depth in each department; incremental updates and stale evidence; work that resumes after an interruption; ranking by value and cost; whether a newcomer understands the page; quality thresholds; a notice when a briefing is ready; expectations labelled independently; a goal followed through approval and refusal to a verified result; and measured cost.

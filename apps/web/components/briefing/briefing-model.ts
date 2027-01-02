@@ -106,6 +106,8 @@ export type Story = {
   records: BriefingRecord[]
   /** The detail holds words from a record, such as a ticket's subject or a customer's name. */
   names: boolean
+  /** What the evidence allows. How customers sound is a score Gravitre gave their messages, so it says that. */
+  basis: string
   recordsLabel: string
   /** Set when only the first ones are listed. */
   recordsShown: string | null
@@ -172,7 +174,8 @@ export const appOf = (id: string): string => id.split(":")[0].split("-")[0]
 export function amount(value: number | null, unit: string, currency: string | null): string {
   if (value == null) return "Not known"
   if (unit === "share") return `${Math.round(value * 100)}%`
-  const shown = Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: unit === "hours" || unit === "score" ? 1 : 0 })
+  const cents = unit === "money" && Math.abs(value) > 0 && Math.abs(value) < 1 // Forty cents isn't nothing.
+  const shown = Math.abs(value).toLocaleString("en-US", cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: unit === "hours" || unit === "score" ? 1 : 0 })
   const sign = value < 0 ? "−" : ""
   if (unit !== "money" || !currency) return sign + shown
   return SIGNS[currency] ? `${sign}${SIGNS[currency]}${shown}` : `${sign}${shown} ${currency}`
@@ -231,6 +234,7 @@ function story(f: BusinessFinding, briefing: BusinessBriefing, now: Date): Story
     chart: f.chart ?? null,
     figures: metrics.map((m) => ({ id: m.id, label: `${m.label}, ${m.source}`, value: amount(m.value, m.unit, m.currency), change: change(m) ?? m.period, meaning: m.meaning })),
     records: f.records.map((r) => ({ ...r, date: r.date ? [r.when, day(r.date, now)].filter(Boolean).join(" ") : undefined })),
+    basis: f.basis !== "observed" ? "" : metrics.some((m) => m.unit === "score") ? "Observed in your customers’ messages, scored by Gravitre" : "Observed in your records",
     names: Boolean(f.names) || f.detail.includes("“"),
     recordsLabel: f.records_label ?? `${f.record_count} ${f.record_count === 1 ? "record" : "records"}`,
     recordsShown: f.record_count > f.records.length ? `The first ${f.records.length} of ${f.record_count.toLocaleString("en-US")} are listed.` : null,
@@ -289,6 +293,7 @@ export function briefingView(briefing: BusinessBriefing | null, sweep: BriefingS
   const nothing = read.length === 0 || (apps === 0 && failed.length > 0 && rest.length === 0)
   const mood: Mood = nothing ? "failed" : rest.length === 0 ? "quiet" : "ready"
   const looked = read.filter((x) => x.records)
+  const empty = [...new Set(read.filter((x) => !x.records).map((x) => x.label))]
   const connectable = briefing.coverage.areas.filter((a) => a.state === "not_connected")
   return {
     mood,
@@ -296,11 +301,11 @@ export function briefingView(briefing: BusinessBriefing | null, sweep: BriefingS
     time,
     readAt: readAt.replace(/^Read t/, "T").replace(/^Read /, ""),
     title: nothing ? "Your apps couldn’t be read"
-      : rest.length === 0 ? (gap || !apps ? "Nothing stood out in what was read" : "Nothing needs you right now")
+      : rest.length === 0 ? (gap || !apps ? "Nothing stood out in what was read" : looked.some((x) => x.app !== "gravitre") ? "Nothing needs you right now" : "There were no recent records to look at")
       : risks ? `${risks} ${risks === 1 ? "thing needs" : "things need"} your attention`
       : `${rest.length} ${rest.length === 1 ? "thing is" : "things are"} worth a look`,
     lead: nothing ? "This doesn’t mean your numbers are zero."
-      : rest.length === 0 ? [looked.length ? `Nothing stood out in ${listed(looked.map((x) => x.counted ?? x.label))}. That covers only what was read.` : `There were no records to look at in ${listed([...new Set(read.map((x) => x.label))])}.`, good[0] ? `${good[0].title}.` : ""].filter(Boolean).join(" ")
+      : rest.length === 0 ? [looked.length ? `Nothing stood out in ${listed(looked.map((x) => x.counted ?? x.label))}. That covers only what was read.` : "", empty.length ? `There were no recent records to look at in ${listed(empty)}.` : "", good[0] ? `${good[0].title}.` : ""].filter(Boolean).join(" ")
       : lead || stories[0].detail,
     meta: [`${readAt}${apps ? ` from ${apps} ${apps === 1 ? "app" : "apps"}` : read.length === 0 ? "" : ". No connected app was read, only Gravitre’s own runs"}.`, gap].filter(Boolean).join(" "),
     gap: gap || (apps ? "Everything connected was read." : ""),
@@ -321,6 +326,7 @@ export function briefingView(briefing: BusinessBriefing | null, sweep: BriefingS
       if (mine.some((f) => f.kind === "conflict")) return say("amber", "Doesn’t add up")
       if (a.state === "partly") return say("amber", "Partly read")
       if (mine.some((f) => f.kind === "opportunity")) return say("green", "Opportunity")
+      if (!mine.length && a.apps.every((x) => !x.records)) return say("grey", "No recent records")
       return mine.length ? say("green", "Going well") : say("grey", "Nothing stood out")
     }),
     read: read.map((x) => ({ app: appOf(x.app), label: x.label, counted: x.counted ?? `${x.records!.toLocaleString("en-US")} ${x.records === 1 ? "record" : "records"}`, partly: x.state === "partly", reason: x.reason })),

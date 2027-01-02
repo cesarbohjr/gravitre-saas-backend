@@ -187,7 +187,7 @@ OPERATIONS = {"workflow_runs": [*(run(n, "failed") for n in range(4)), *(run(10 
 
 @pytest.mark.parametrize(("apps", "first", "expected", "not_said"), [
     (FINANCE, "quickbooks:overdue", {"quickbooks:overdue"}, {"sales", "marketing", "engineering"}),
-    (MARKETING, "google_ads:no_conversions", {"google_ads:no_conversions", "google_ads:clicks_not_conversions"}, {"finance", "sales"}),
+    (MARKETING, "google_ads:clicks_not_conversions", {"google_ads:no_conversions", "google_ads:clicks_not_conversions"}, {"finance", "sales"}),
     (SUPPORT, "zendesk:new_tickets", {"zendesk:new_tickets", "zendesk:waiting_tickets", "zendesk:same_subject"}, {"finance", "marketing"}),
     (ENGINEERING, "pagerduty:repeat_incidents", {"pagerduty:repeat_incidents", "jira:backlog_grows"}, {"finance", "customers"}),
     (SALES, "hubspot:late_deals", {"hubspot:late_deals", "hubspot:won"}, {"finance", "customers"}),
@@ -309,7 +309,7 @@ def test_an_app_says_what_was_read_and_whether_signing_in_would_help(monkeypatch
     assert (apps["quickbooks"]["counted"], apps["quickbooks"]["sign_in"]) == (None, True) and apps["zendesk"]["sign_in"] is False
 
 
-@pytest.mark.parametrize("amount,currency,said", [(1234.4, "USD", "$1,234"), (-5, "USD", "-$5"), (90, "EUR", "€90"), (90, "GBP", "£90"), (90, "CHF", "90 CHF"), (90, "", "90"), (90, None, "90")])
+@pytest.mark.parametrize("amount,currency,said", [(1234.4, "USD", "$1,234"), (-5, "USD", "-$5"), (90, "EUR", "€90"), (90, "GBP", "£90"), (90, "CHF", "90 CHF"), (90, "", "90"), (90, None, "90"), (0.4, "USD", "$0.40"), (0, "USD", "$0")])
 def test_an_amount_keeps_the_currency_it_was_given(amount, currency, said):
     assert money(amount, currency) == said
 
@@ -321,7 +321,7 @@ def test_a_date_has_its_year_only_when_it_could_be_mistaken():
 def test_a_goal_starts_from_the_records_and_aims_at_what_they_reached_before(monkeypatch):
     brief, _ = company(monkeypatch, {**FINANCE, **MARKETING, **SUPPORT, **ENGINEERING, **SALES})
     goals = {r["id"]: r["goal"] for r in brief["recommendations"]}
-    assert [k for k, g in goals.items() if g is None] == ["google_ads:clicks_not_conversions"]  # Why comes first there: its own text says the records don't show it.
+    assert all(goals.values()) and (goals["google_ads:clicks_not_conversions"]["baseline"], goals["google_ads:clicks_not_conversions"]["target"]) == (4, 20)
     assert {k: (goals[k]["baseline"], goals[k]["target"]) for k in ("hubspot:won", "zendesk:new_tickets", "jira:backlog_grows")} == {
         "hubspot:won": (20_000, 50_000), "zendesk:new_tickets": (24, 10), "jira:backlog_grows": (3, 12)}
     assert goals["hubspot:won"]["text"] == "Bring the amount won in HubSpot back to $50,000" and goals["hubspot:won"]["metric"] == "Amount won in 30 days"
@@ -559,6 +559,34 @@ def test_a_long_analysis_stops_in_time_and_says_so(monkeypatch):
     sales = area(brief, "sales")["apps"][0]
     assert (sales["records"], sales["state"], sales["read_at"]) == (300, "partly", (NOW + timedelta(seconds=reads.MAX_SECONDS * 1.2)).isoformat())
     assert area(brief, "finance")["apps"][0]["reason"] == "There wasn't time to read it." and "Only part of HubSpot was read." in brief["summary"]
+
+
+def test_a_second_try_is_not_started_once_time_is_up(monkeypatch):
+    """Salesforce is asked again without the currency when the account has only one. That is a new read too."""
+    clock = {"at": 0.0}
+    monkeypatch.setattr(reads, "monotonic", lambda: clock["at"])
+
+    def slow(asked):
+        clock["at"] += reads.MAX_SECONDS + 50
+        return no_such_field(asked)
+
+    brief, calls = company(monkeypatch, {"salesforce": slow})
+    assert len(calls) == 1 and area(brief, "sales")["apps"][0]["reason"] == "There wasn't time to read it."
+
+
+def test_a_finding_from_a_list_cut_short_still_has_its_figure(monkeypatch):
+    """Everything read is from the last ten days, so new tickets can't be counted, only the ones that were read."""
+    asked = []
+
+    def busy(q):
+        asked.append(q)
+        return {"tickets": [ticket(len(asked) * 1000 + i, 1 + i % 9, subject="Cannot log in" if i % 2 else f"About {chr(97 + i % 26) * 3}") for i in range(100)]}
+
+    brief, _ = company(monkeypatch, {"zendesk": busy})
+    same = found(brief)["zendesk:same_subject"]
+    assert same["title"] == "At least 500 new tickets are about the same thing" and same["metrics"] == ["zendesk:new_tickets_read"]
+    assert (figure(brief, "zendesk:new_tickets_read")["value"], same["confidence"]) == (1000, "partial")
+    assert all(f["metrics"] for f in brief["findings"])
 
 
 @pytest.mark.parametrize("app", ["hubspot", "zendesk"])

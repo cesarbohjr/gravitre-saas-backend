@@ -125,6 +125,7 @@ function StorySheet({ story, actions, logo, onClose }: { story: Story; actions: 
         <h2 id={title}>{story.title}</h2>
         <p>{story.detail}</p>
         {story.chart ? <Chart chart={story.chart} tone={story.tone} /> : null}
+        <Basis of={story} />
         <h3>Why it may matter</h3>
         <p>{story.why}</p>
         {story.reason ? <><h3>Why it’s placed here</h3><p>{story.reason}</p></> : null}
@@ -162,6 +163,8 @@ function useNarrow(ref: RefObject<HTMLElement | null>, layout: Props["layout"]):
   return layout === "auto" ? narrow : layout === "narrow"
 }
 
+/** Always right after the figures: it speaks for them, not for why they may matter. */
+const Basis = ({ of }: { of: Story }) => (of.basis ? <span className="bz-basis">{of.basis}</span> : null)
 const from = (s: Story) => `${s.source}${s.partly ? ", partly read" : ""}`
 
 export function BusinessBriefingView({ view, actions, layout = "auto", className = "", art = (name) => `/illustrations/${name}.svg`, logo, asking = false, problem, heading: H = "h1" }: Props) {
@@ -231,6 +234,7 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
         <div className="bz-start-top"><span className="bz-kicker">Start here</span><span className="bz-src">{logo(s.app, 14, true)}{from(s)}</span></div>
         <h2 id={`${id}-s`}>{s.title}</h2>
         {s.chart ? <Chart chart={s.chart} tone={s.tone} dark /> : <p className="bz-point">{s.detail}</p>}
+        <Basis of={s} />
         <p className="bz-point">{s.why}</p>
         <div className="bz-btns">
           <button type="button" className="bz-b bz-go" onClick={() => setOpenId(s.id)}>{s.records.length ? `See the ${s.recordsLabel}` : "See the figures"}</button>
@@ -255,7 +259,7 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
     <li key={x.id}>
       <button type="button" className={`bz-row${view.good.includes(x) ? " bz-good" : ""}`} onClick={() => setOpenId(x.id)}>
         <span className="bz-tile">{logo(x.app, 18)}</span>
-        <span className="bz-t"><b>{x.title}</b><span className="bz-num">{x.line}</span></span>
+        <span className="bz-t"><b>{x.title}</b><span className="bz-num">{x.line}</span><Basis of={x} /></span>
         <span className={`bz-dot bz-${x.tone}`} aria-hidden="true" /><span className="bz-sr">{x.status}</span><Icon name="chev" className="bz-chev" />
       </button>
     </li>
@@ -275,7 +279,9 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
               <div className="bz-card-top"><Pill tone={x.tone}>{x.status}</Pill><span className="bz-src">{logo(x.app, 14)}{from(x)}</span></div>
               <h3>{x.title}</h3>
               {x.chart ? <Chart chart={x.chart} tone={x.tone} /> : null}
-              <p className="bz-note">{x.chart ? x.why : `${x.detail} ${x.why}`}</p>
+              {x.chart ? null : <p className="bz-note">{x.detail}</p>}
+              <Basis of={x} />
+              <p className="bz-note">{x.why}</p>
               <div className="bz-foot"><GoalButton story={x} actions={actions} small /><button type="button" className="bz-link" onClick={() => setOpenId(x.id)}>{x.records.length ? "See the records" : "See the figures"}<span className="bz-sr">: {x.title}</span></button></div>
             </article>
           ))}
@@ -287,7 +293,7 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
         return (
           <div key={x.id} className="bz-win">
             <span className="bz-tile">{logo(x.app, 18)}</span>
-            <div className="bz-t"><b>{x.title}</b><span className="bz-num">{x.detail}</span></div>
+            <div className="bz-t"><b>{x.title}</b><span className="bz-num">{x.detail}</span><Basis of={x} /></div>
             {rows.length ? <span className="bz-bars" aria-hidden="true">{rows.map((r) => <i key={r.label} style={{ height: pct(r.value, most) }} />)}</span> : null}
             <button type="button" className="bz-link" onClick={() => setOpenId(x.id)}>See the records<span className="bz-sr">: {x.title}</span></button>
           </div>
@@ -332,7 +338,7 @@ export function BusinessBriefingView({ view, actions, layout = "auto", className
       {view.limits.length ? <ul className="bz-limits">{view.limits.map((l) => <li key={l}>{l}</li>)}</ul> : null}
     </details>
   ) : null
-  const fine = <p className="bz-fine"><span>Figures come from your apps’ own records. Two things happening together doesn’t mean one caused the other.</span>{" "}<span>Nothing changes unless you start it.</span></p>
+  const fine = <p className="bz-fine"><span>Figures come from your apps’ own records. Two things happening together doesn’t mean one caused the other.</span>{" "}<span>{view.noAction || "Nothing is changed unless you start it."}</span></p>
   const whole = view.read.filter((r) => !r.partly)
   const read = !view.areas.length ? null : narrow ? (
     <section aria-labelledby={`${id}-r`}>
