@@ -649,7 +649,7 @@ def _campaigns(w: _Work, readings: list[Reading], compared: dict[str, Any]) -> N
         name = named.get(f["campaign"]) or "A campaign"
         w.finding(ads, f["relationship"] + (f":{f['campaign']}" if said[f["relationship"]] > 1 else ""), "opportunity" if f["relationship"] == "partner_growth" else "risk",
                   _CAMPAIGN_TITLES[f["relationship"]].format(name=name, ads=ads.label), f["text"],
-                  (f"Moving {money(move['amount'], move['currency'])} of its budget to {named[move['to']]} keeps the total the same. You can also leave it, and nothing moves unless you approve it. " if mine and move else "")
+                  (f"Moving {money(move['amount'], move['currency'])} of its budget to {named[move['to']]} keeps the total the same. " + ("The goal assumes the fall lasts. " if f["relationship"] == "recent_fall" else "") + "You can also leave it, and nothing moves unless you approve it. " if mine and move else "")
                   + "These things happened together. That doesn't show that one led to the other.",
                   metrics=spend, records=_shown(sorted((deals[i] for i in f["records"] if i in deals), key=lambda d: -(d.get("amount") or 0)), value="amount", date="created"),
                   urgency=2, basis=f["basis"], areas=f["areas"], sources=[ads.label, crm.label], noun="opportunity", many="opportunities", order="Largest first", size=None,

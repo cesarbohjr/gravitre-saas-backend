@@ -6513,4 +6513,20 @@ NOT SCORED YET. For K3, "results follow each source's own permissions". Code rev
 
 **Limits on the real path today.** No CRM read here has a date sales accepted a deal, so it says "created". No app or setting says what spend was approved, so a move never goes above present spend, and the briefing's limits say the approved amount isn't known. The loss model needs an engagement score that no connected CRM read gives, so it is always left out there. Pipedrive deals come without a campaign. Weekly revenue isn't read for long enough to project. Learning from past results stays off.
 
-Status: BUILT, NOT SCORED.
+**First blind score (1 of at most 3), on `52ee7027f725b17eb5526ca1bf1c41f292b02ff0`, by the same AI evidence reviewer. NOT PASSED.**
+
+| Verdict | Result | Why |
+|---|---|---|
+| Ready | NO | 1 failed (91 of 93: a message about a missing ads app didn't say "marketing"); 16 failed (partners put first in 14 of 25 businesses where they were growing, 15 needed); 35 open (two filters untested) |
+| Learning proved, in a test with learning switched on | NO | 23 to 27 passed; 28 open (the whole chain hadn't been run once) |
+| Models proved useful | NO | 8 open (the plain comparison rule crashed on a week without conversions) |
+
+What it did show: reading marketing and sales together brought 4.2% more than reading ads alone and 2.7% more than a careful plain rule; 0.9% of businesses were left worse off; partners were never put first wrongly in 205; earlier verified results added 3.5% and never crossed a workspace. The models added nothing over plain rules: the detector 4.3% over having none but 0.8% below the plain rule, the loss model 4.8% and 0.06% below, the forecaster nothing. In one line: reading the two together helps, and these models add nothing over simple rules.
+
+**Changed since.** From code reviews 279 to 281: a move goes only to a campaign with enough opportunities of its own, a partner source must itself have grown, and ads aren't called free. From the score: the plain rule no longer crashes; "change nothing" says chance only where it is chance, and otherwise why; the finding says a goal assumes a fall lasts; both CRMs' 60-day filters are tested; and the chain is run once in a test, by the product's own code: an option, a finished run marked approved, its change recorded, the deal read again, the results learned from, and the next choice changed. With the deal unread, nothing changes. The test supplies the run, the approval mark and the app's answer. A goal approved by a person and carried out by a workflow is still to be proved with Goals and Plays.
+
+**Found by that chain, and fixed.** One lost deal is measured three ways and was learned from as three results, so two deals could pass the minimum of five. A run now counts once, as it turned out last.
+
+**Not fixed, on purpose.** Partner growth is found in 38 of 50 of the builder's own businesses. A lower bar would find two or three more and put partners first wrongly in 8 others. That line may fail again. The detector here runs its local-outlier method, not its default, which can't tell a value beyond the usual range from one at its edge. The loss model can't bring its gain to a customer today, for the reason above.
+
+Status: BUILT, SCORED ONCE, NOT PASSED. Production learning stays off.

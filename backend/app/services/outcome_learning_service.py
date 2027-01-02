@@ -106,6 +106,17 @@ def _proven(row: dict[str, Any]) -> bool:
     return row.get("task_type") == "play_business_result" and bool(told.get("source_play_result_id")) and not told.get("withdrawn_at")
 
 
+def _once_per_run(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """How each run turned out in the end: one lost deal is measured three ways, and is still one result."""
+    last: dict[str, dict[str, Any]] = {}
+    rank = lambda row: (str(row.get("created_at") or ""), row.get("outcome_event") in NEGATIVE_EVENTS)  # noqa: E731
+    for row in rows:
+        run = str(row["metadata"].get("workflow_run_id") or row["metadata"]["source_play_result_id"])
+        if run not in last or rank(row) > rank(last[run]):
+            last[run] = row
+    return list(last.values())
+
+
 def success_rate(rows: list[dict[str, Any]], *, of_runs: bool = False) -> tuple[float, int]:
     """The share that went well, and how many rows say how it went.
 
@@ -488,7 +499,7 @@ class OutcomeLearningService:
     ) -> dict[str, Any]:
         rows = await self._fetch_events(org_id, entity_type=entity_type, entity_id=entity_id, since_days=since_days)
         if proven_only:
-            rows = [row for row in rows if _proven(row)]
+            rows = _once_per_run([row for row in rows if _proven(row)])
         score, told = success_rate(rows, of_runs=entity_type in ("agent", "workflow"))
         if told < MIN_OUTCOMES:
             return {

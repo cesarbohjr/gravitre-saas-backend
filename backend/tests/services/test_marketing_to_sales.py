@@ -10,7 +10,9 @@ import pytest
 
 from app.services import marketing_to_sales as m
 from app.services.business_assessment import Reading, without_removed_apps
+from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
 from app.services.outcome_learning_service import OutcomeLearningService
+from app.services.play_outcome_measurement import measure_actioned_row
 from app.services.recommendation_quality_engine import RecommendationQualityEngine
 from tests.services import test_business_assessment as apps
 from tests.services.fake_supabase_db import FakeSupabaseDB
@@ -122,7 +124,7 @@ def test_without_an_acceptance_date_it_says_created():
 
 @pytest.mark.parametrize("readings, state, said", [
     (lambda: uneven()[:1], "couldnt_check", "CRM"),
-    (lambda: uneven()[1:], "couldnt_check", "ads app"),
+    (lambda: uneven()[1:], "couldnt_check", "marketing app that shows your ads"),
     (lambda: read(uneven()[0].rows, None, crm_reason="It needs to be signed in again."), "couldnt_check", "HubSpot couldn't be read: It needs to be signed in again."),
     (lambda: read(uneven()[0].rows, uneven()[1].rows, crm_complete=False), "couldnt_check", "Only part of HubSpot"),
     (lambda: read(uneven()[0].rows, uneven()[1].rows, ads_complete=False), "couldnt_check", "Only part of Google Ads"),
@@ -276,6 +278,22 @@ def test_conversions_an_ads_app_took_back_do_not_stop_it():
     assert out["state"] == "compared" and out["findings"][0]["relationship"] == "recent_fall"
 
 
+def test_the_plain_rules_stand_a_week_without_any_conversion():
+    plain = {m.DETECTOR: "plain", m.LOSS: "plain", m.FORECAST: "plain"}
+    rows = [{**x, "conversions": 0 if x["id"] == "a" and x["day"] > NOW - timedelta(days=7) else x["conversions"]} for x in even()[0].rows]
+    assert look(read(rows, even()[1].rows), models=plain)["findings"][0]["relationship"] == "recent_fall"
+
+
+def test_changing_nothing_says_why_and_calls_it_chance_only_where_it_is():
+    last = lambda out: [t for t in out["text"] if t.startswith("Put first: change nothing.")]  # noqa: E731
+    assert "chance" in last(look(read(*[r.rows for r in even()])))[0]
+    alone = look(read(ads(("a", 300, 3)), deals("a", 20)))
+    euros = look(read(ads(("a", 300, 3)) + ads(("b", 300, 3), currency="EUR"), deals("a", 20) + deals("b", 20)))
+    assert "fewer than two campaigns" in last(alone)[0] and "fewer than two campaigns" in last(euros)[0]
+    small = look(read(ads(("a", 900, 3), ("b", 100, 3), ("c", 100, 3), ("d", 100, 3)), deals("a", 4) + deals("b", 4) + deals("c", 4) + deals("d", 4)))
+    assert small["findings"] and "isn't enough by itself" in last(small)[0]
+
+
 def test_nothing_looks_fine_in_ads_without_conversions():
     out = look(read(ads(("a", 300, 0), ("b", 300, 0)), uneven()[1].rows))
     assert out["findings"][0]["relationship"] == "spend_without_sales" and "look fine" not in " ".join(out["text"])
@@ -309,6 +327,52 @@ def test_a_later_choice_changes_only_once_earlier_ones_were_checked_at_their_sou
     after = look(uneven(), ranker=ranker(db, opted_in=(ORG,)))
     assert after["first"] == "no_change" and line(after, m.RANKER) == {**line(after, m.RANKER), "state": "used", "changed": True}
     assert after["options"] == before["options"] and "Earlier results here" in " ".join(after["text"])  # The evidence itself is as it was.
+
+
+def finished(db, n, play_key, *, deals_now, read=True):
+    """An approved change to one deal each, ended, recorded, measured again at its source a day later, and learned from: each by the code that does it."""
+    made = ranker(db, opted_in=(ORG,))
+    started = datetime.now(timezone.utc) - timedelta(days=3)
+    for k in range(n):
+        run, deal = f"run-{k}", str(900 + k)
+        db.tables.setdefault("workflow_runs", []).append({"id": run, "org_id": ORG, "status": "completed", "parameters": {"play": {"key": play_key, "version": "1"}}, "definition_snapshot": {}})
+        ended = ExecutionOutcomeEvent(org_id=ORG, status="completed", source="workflow", run_id=run, workflow_id="wf-1", approval_status="approved",
+                                      metadata={"connector_output_refs": [{"success": True, "invoke_action": "hubspot.deals.update", "deal_id": deal}]})
+        assert _record_play_actioned_result(db, ended, "completed", started.isoformat())
+        (did,) = [r for r in db.tables["intelligence_outcome_events"] if r.get("workflow_run_id") == run]
+        assert did["metadata"]["verification_state"] == "ACTIONED" and did["metadata"]["play_key"] == play_key
+        did["created_at"] = started.isoformat()
+        evidence = {"stage_outcome": deals_now, "amount": 500, "currency": "USD", "createdate": ago(20), "closedate": ago(1)}
+        measure_actioned_row(db, ORG, did, now=datetime.now(timezone.utc), reader=lambda recipe, asked, _w, d=deal, e=evidence: {"current": {"evidence": e}} if read and asked == d else {"current": None})
+        asyncio.run(made.learn_from_run_outcome(db, org_id=ORG, run_id=run, play_key=play_key, department="marketing"))
+    return [r for r in db.tables["intelligence_outcome_events"] if r["outcome_event"] == "play_business_result"]
+
+
+def ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def test_an_approved_option_checked_at_its_source_changes_the_next_choice_and_an_unchecked_one_does_not():
+    before = look(uneven())
+    chosen = one(before, "move_budget")
+    assert before["first"] == "move_budget"
+
+    def after(n, **how):
+        db = FakeSupabaseDB(range_filters=True)
+        results = finished(db, n, chosen["play_key"], **how)
+        return look(uneven(), ranker=ranker(db, opted_in=(ORG,))), results
+
+    now, results = after(5, deals_now="lost")
+    checked = [r for r in results if r["metadata"]["verified"]]
+    assert len(checked) == 15 and {r["metadata"]["verification_state"] for r in checked} == {"VERIFIED FAILURE"}
+    assert {(s["system"], s["record_type"], s["record_id"]) for r in checked for s in r["metadata"]["source_records"]} == {("hubspot", "deal", str(900 + k)) for k in range(5)}
+    assert now["first"] == "no_change" and line(now, m.RANKER)["changed"] is True and now["options"] == before["options"]
+    assert any("Earlier results here count against" in t for t in now["text"])
+    # Measured three ways, four lost deals are still four results: too few.
+    for n, how in ((4, {"deals_now": "lost"}), (5, {"deals_now": "lost", "read": False})):
+        same, results = after(n, **how)
+        assert (same["first"], line(same, m.RANKER)["state"]) == ("move_budget", "skipped"), how
+        assert any(r["metadata"]["verified"] for r in results) is how.get("read", True)
 
 
 @pytest.mark.parametrize("how", ["not verified", "only reported", "approved", "another workspace", "no consent", "withdrawn", "too few", "too old", "learning off", "ranker off"])
@@ -387,7 +451,10 @@ def test_the_briefing_shows_it_with_its_records_and_a_goal_to_approve(briefed):
     assert goal["baseline"] == 35 and goal["target"] > 35 and goal["needs"] == ["Google Ads", "HubSpot"] and "created in the CRM" in goal["metric"]
     assert len(brief["marketing_to_sales"]["models"]) == 4 and "approved" in f["detail"] + f["why"] + " ".join(brief["marketing_to_sales"]["text"])
     wanted = next(k for app, k in asked if app == "hubspot")
-    assert {x["filters"][0]["propertyName"] for x in wanted["filter_groups"]} == {"hs_is_closed", "closedate", "createdate"}
+    filters = {x["filters"][0]["propertyName"]: x["filters"][0] for x in wanted["filter_groups"]}
+    assert set(filters) == {"hs_is_closed", "closedate", "createdate"}
+    days = (briefed.now.date() - datetime.fromtimestamp(int(filters["createdate"]["value"]) / 1000, timezone.utc).date()).days
+    assert filters["createdate"]["operator"] == "GTE" and days == 60, filters  # Both periods it compares.
 
 
 def test_an_app_removed_since_takes_the_comparison_with_it(briefed):
@@ -427,6 +494,13 @@ def test_where_a_deal_came_from_is_what_the_crm_recorded():
     assert came(hs_analytics_source="PAID_SOCIAL", hs_analytics_source_data_1="Facebook", hs_analytics_source_data_2="Spring") == ("Spring", False)
     assert came(hs_analytics_source="REFERRALS") == ("Referrals", True)
     assert came(hs_analytics_source="OFFLINE") == came() == (None, False)
+
+
+def test_salesforce_is_asked_for_what_was_created_in_both_periods(monkeypatch):
+    asked = []
+    apps.company(monkeypatch, {"salesforce": lambda a: asked.append(a["q"]) or apps.salesforce({**apps.sf(1, 10, None), "CreatedDate": apps.ago(3)})})
+    since = (datetime.fromisoformat(apps.ago(0)) - timedelta(days=60)).strftime("%Y-%m-%d")
+    assert any(f"OR CreatedDate >= {since}T00:00:00Z" in q for q in asked), asked
 
 
 @pytest.mark.parametrize("hidden, campaign, currency", [(("CurrencyIsoCode",), "Brand", ""), (("Campaign",), None, "USD"), (("Campaign", "CurrencyIsoCode"), None, "")])

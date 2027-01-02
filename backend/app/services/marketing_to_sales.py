@@ -64,7 +64,7 @@ def plain_break(rows: list[dict[str, Any]], now: datetime) -> float:
     """What is left of a campaign's earlier rate when it fell by half or more in a week, else 1."""
     def rate(some: list[dict[str, Any]]) -> float | None:
         clicks = sum(x.get("clicks") or 0 for x in some)
-        return sum(x.get("conversions") or 0 for x in some) / clicks if clicks else None
+        return max(sum(x.get("conversions") or 0 for x in some), 0.5) / clicks if clicks else None  # None at all is a fall too, and still leaves a rate.
 
     new = rate([x for x in rows if (now - x["day"]).days < RECENT_DAYS])
     old = rate([x for x in rows if RECENT_DAYS <= (now - x["day"]).days < WINDOW_DAYS])
@@ -259,7 +259,7 @@ async def investigate_marketing_to_sales(
     idle = [*unasked[:2], forecast_line, unasked[2]]
     ads_read, deals_read = ([r for r in readings if r.kind == kind] for kind in ("ads", "deals"))
     missing = []
-    for what, some in (("an ads app", ads_read), ("a CRM", deals_read)):
+    for what, some in (("a marketing app that shows your ads", ads_read), ("a CRM", deals_read)):
         if not some:
             missing.append(f"This needs {what}, and none is connected.")
         missing += [f"{r.label} couldn't be read{': ' + r.reason if r.reason else '.'}" for r in some if r.rows is None]
@@ -455,7 +455,11 @@ async def investigate_marketing_to_sales(
     elif over and approved:
         text.append(f"Ads have already cost {money(spent, main)}, above the approved {money(approved['amount'], main)}. Only leaving things as they are, or spending less, fits that.")
     else:
-        text.append("Put first: change nothing. The differences between campaigns are small enough to be chance.")
+        text.append("Put first: change nothing. " + (
+            "Earlier results here count against the other choices." if ranker_line["changed"]
+            else "What is said above isn't enough by itself to act on." if findings
+            else "There are fewer than two campaigns that can be compared." if len(settled) < 2
+            else "The differences between campaigns are small enough to be chance."))
     if past:
         text.append("Earlier results here, checked at their source, had a say in this order.")
     if projection:
