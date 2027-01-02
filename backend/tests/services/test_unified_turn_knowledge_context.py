@@ -8,7 +8,7 @@ import pytest
 
 from app.services.unified_turn_knowledge_context import (
     build_unified_turn_knowledge_context,
-    without_used_text,
+    used_text_of,
     should_augment_unified_turn_with_knowledge,
 )
 
@@ -191,10 +191,10 @@ async def test_active_context_ranking_deduplicates_and_includes_connected_tool_p
     assert block.count("prefer the proven path") == 1
     assert "PACK LEGACY" not in block
     # What the article said, as it was read, is handed over apart from the record. Documents and memory aren't in it.
-    kept, used_text = without_used_text(meta)
+    used_text = used_text_of(meta)
     assert [row["text"] for row in used_text.values()] == ["shared evidence"]
     assert set(used_text) <= set(ranking["selectedSourceIds"])
-    assert "shared evidence" not in repr(kept) and kept["contextRanking"] == ranking
+    assert "shared evidence" not in repr(meta) and used_text_of(dict(meta)) == {}
 
 
 @pytest.mark.asyncio

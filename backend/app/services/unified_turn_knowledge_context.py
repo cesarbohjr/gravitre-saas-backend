@@ -53,17 +53,28 @@ SOURCE_ORG_RAG = "org_rag"
 SOURCE_INTERNET = "internet"
 SOURCE_BUSINESS_GRAPH = "business_graph"
 
-USED_TEXT = "usedText"
 # What can give an answer a fact and has no document passage to open. Memory and company definitions are background.
 OPENS_AS_TEXT = frozenset({"knowledge_fabric", "internet", "graph", "connector_context", "customer_quote",
                            "account_interpretation", "account_measurement", "work_state"})
 
 
-def without_used_text(meta: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """The record to keep, and apart from it the words it was built from."""
-    if not meta or USED_TEXT not in meta:
-        return meta, {}
-    return {k: v for k, v in meta.items() if k != USED_TEXT}, dict(meta[USED_TEXT] or {})
+class KnowledgeMeta(dict):
+    """What went into a turn, for its record. `used_text` is the words, for the answer's reader: not a key, so no record or copy has them."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.used_text: dict[str, Any] = {}
+
+
+def used_text_of(meta: dict[str, Any] | None) -> dict[str, Any]:
+    return dict(getattr(meta, "used_text", None) or {})
+
+
+def with_notes(meta: dict[str, Any] | None, notes: dict[str, Any]) -> KnowledgeMeta:
+    """The same turn with more about it. The words stay with it."""
+    out = KnowledgeMeta({**(meta or {}), **notes})
+    out.used_text = used_text_of(meta)
+    return out
 
 
 ESCALATION_ORDER = (SOURCE_INTERNET, SOURCE_BUSINESS_GRAPH)
@@ -778,14 +789,14 @@ async def build_unified_turn_knowledge_context(
     environment_name: str = "production",
 ) -> tuple[str, dict[str, Any]]:
     """Return (prompt_block, meta) for unified-turn user context."""
-    meta: dict[str, Any] = {
+    meta = KnowledgeMeta({
         "org_rag_chunk_count": 0,
         "fabric_hit_count": 0,
         "internet_hit_count": 0,
         "pack_ids": [],
         "route_reason": "",
         "research_scope": research_scope or "internal_only",
-    }
+    })
     # Align with CognitiveTurnKernel conversational depth: skip heavy Fabric/RAG/
     # internet round-1 entirely (not only the sufficiency loop). Live voice TTFT
     # was paying ~3s here after kernel already set KNOWLEDGE=0.
@@ -1408,9 +1419,8 @@ async def build_unified_turn_knowledge_context(
             "legacyPromptChars": len("\n\n".join(sections)),
             "rankedPromptChars": len("\n\n".join(ranked_sections)),
         }
-        # The words themselves, for the person reading the answer. They go no further: `without_used_text` comes before any record.
-        meta[USED_TEXT] = {s.source_id: {"text": s.content, **({"url": s.metadata["url"]} if s.metadata.get("url") else {})}
-                           for s in profile.ranked_sources[:20] if s.source_type in OPENS_AS_TEXT}
+        meta.used_text = {s.source_id: {"text": s.content, **({"url": s.metadata["url"]} if s.metadata.get("url") else {})}
+                          for s in profile.ranked_sources[:20] if s.source_type in OPENS_AS_TEXT}
         if account_inputs_on:
             meta["contextRanking"]["accountSourcesManaged"] = account_managed
         if fresh_on:

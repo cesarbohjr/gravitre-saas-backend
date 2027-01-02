@@ -1,9 +1,11 @@
 """What a source said goes to the answer's reader with the answer, and into no record of the turn."""
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.unified_turn_knowledge_context import _retrieve_business_graph
+from app.services.context_compiler import compile_unified_reasoning_context
+from app.services.unified_turn_knowledge_context import KnowledgeMeta, _retrieve_business_graph, used_text_of, with_notes
 from app.services.unified_turn_reasoning_service import run_unified_turn_shadow
 from tests.services.fake_supabase_db import FakeSupabaseDB
 from tests.services.test_unified_turn_context_size_breakdown import _mock_narrowed, _mock_stream_client, _settings
@@ -17,7 +19,9 @@ WORDS = "zebra-crossing tariff of 4.5%"
 async def test_the_words_go_with_the_answer_and_not_with_the_record(caplog):
     router = MagicMock()
     router._openai = _mock_stream_client()
-    meta = {"contextRanking": {"mode": "active", "selectedSources": [{"id": "w", "type": "internet", "label": "Rates"}]}, "usedText": {"w": {"text": WORDS}}}
+    meta = {"contextRanking": {"mode": "active", "selectedSources": [{"id": "w", "type": "internet", "label": "Rates"}]}}
+    meta = KnowledgeMeta(meta)
+    meta.used_text = {"w": {"text": WORDS}}
     at = "app.services.unified_turn_reasoning_service."
     with (
         caplog.at_level("DEBUG"),
@@ -35,6 +39,33 @@ async def test_the_words_go_with_the_answer_and_not_with_the_record(caplog):
     for keep in (False, True):
         assert WORDS not in repr(result.to_audit_payload(keep_words=keep))
     assert WORDS not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_words_come_through_a_compiled_turn_that_adds_its_own_notes():
+    meta = KnowledgeMeta({"contextRanking": {"mode": "active"}})
+    meta.used_text = {"w": {"text": WORDS}}
+    with (
+        patch("app.services.unified_turn_knowledge_context.build_unified_turn_knowledge_context", AsyncMock(return_value=("KNOWLEDGE", meta))),
+        patch("app.services.cognitive_turn_kernel.to_prompt_sections", return_value={}),
+        patch("app.services.cognitive_turn_kernel.memory_recall_signal", return_value={"ran": True}),
+    ):
+        compiled = await compile_unified_reasoning_context(org_id="org", user_id="user", conversation_id="conv", message="What is the tariff rate now?", task_state={},
+                                                           conversation_history=[], connected_integrations=[], client=MagicMock(), classification={"intent": "knowledge_lookup"},
+                                                           cognitive_context=MagicMock(turn_id="t"))
+    assert compiled.knowledge_meta["memoryRecall"] == {"ran": True}  # It did add to the record,
+    assert used_text_of(compiled.knowledge_meta) == {"w": {"text": WORDS}}  # and the words are still there,
+    assert WORDS not in json.dumps(compiled.to_trace_dict(), default=str)  # but not in what is kept.
+
+
+def test_notes_added_to_a_turn_keep_the_words_apart_and_a_copy_has_none():
+    meta = KnowledgeMeta({"pack_ids": []})
+    meta.used_text = {"w": {"text": WORDS}}
+    noted = with_notes(with_notes(meta, {"memoryRecall": True}), {"workspaceChanges": {}})
+    assert used_text_of(noted) == {"w": {"text": WORDS}}
+    assert noted == {"pack_ids": [], "memoryRecall": True, "workspaceChanges": {}}
+    assert WORDS not in repr(noted) and WORDS not in json.dumps(noted) and used_text_of(dict(noted)) == {}
+    assert with_notes(None, {"a": 1}) == {"a": 1} and used_text_of(None) == {}
 
 
 @pytest.mark.asyncio

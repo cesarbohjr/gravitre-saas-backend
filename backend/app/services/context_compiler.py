@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Literal
 from app.core.io_pool import run_io
 from app.core.logging import get_logger
 from app.operators.said_first import told_this_turn
+from app.services.unified_turn_knowledge_context import with_notes
 
 logger = get_logger(__name__)
 
@@ -546,7 +547,7 @@ async def compile_unified_reasoning_context(
             changes = await workspace_changes_task
             _add_part("workspace_changes", changes.to_prompt_block())
             _record("workspace_changes", "RETRIEVE", f"sources_read:{len(changes.read)}")
-            knowledge_meta = {**(knowledge_meta or {}), "workspaceChanges": changes.to_meta()}
+            knowledge_meta = with_notes(knowledge_meta, {"workspaceChanges": changes.to_meta()})
         except Exception as exc:  # noqa: BLE001
             logger.warning("context_compiler_workspace_changes_failed org_id=%s error=%s", org_id, exc)
             _record("workspace_changes", "DEFER", "read_failed")
@@ -593,10 +594,7 @@ async def compile_unified_reasoning_context(
                 "outcomeBiasInjected": bool(bias),
                 "memoryRecall": memory_recall_signal(cognitive_context),
             }
-            if isinstance(knowledge_meta, dict):
-                knowledge_meta = {**knowledge_meta, **kernel_meta}
-            else:
-                knowledge_meta = kernel_meta
+            knowledge_meta = with_notes(knowledge_meta, kernel_meta)
         except Exception as exc:  # noqa: BLE001
             logger.warning("context_compiler_kernel_section_merge_failed error=%s", exc)
 

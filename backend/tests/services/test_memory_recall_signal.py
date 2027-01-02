@@ -450,36 +450,31 @@ def test_the_merge_is_not_gated_on_a_non_empty_pack() -> None:
     )
     tree = ast.parse(src.read_text(encoding="utf-8"))
 
-    def _uses_kernel_meta(node: ast.AST) -> bool:
-        # Referenced, not assigned: `kernel_meta` is built above the branch and
-        # spread into it. The first attempt looked for it as an assignment
-        # target, found none, and failed on correct code.
-        return any(
-            isinstance(n, ast.Name) and n.id == "kernel_meta" for n in ast.walk(node)
-        )
-
-    guarded: list[ast.If] = [
-        node
+    # The statements beside the one that builds `kernel_meta`: whatever runs it runs the merge.
+    beside = [
+        body
         for node in ast.walk(tree)
-        if isinstance(node, ast.If)
-        # the `if isinstance(unified_turn_knowledge_meta, dict):` branch
-        and isinstance(node.test, ast.Call)
-        and getattr(node.test.func, "id", "") == "isinstance"
-        and node.test.args
-        and getattr(node.test.args[0], "id", "") == "unified_turn_knowledge_meta"
+        for body in (getattr(node, "body", None), getattr(node, "orelse", None))
+        if isinstance(body, list)
+        and any(isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "kernel_meta" for n in body)
     ]
-    assert guarded, "the kernel meta merge branch has moved; this guard is blind"
-
-    merged = [node for node in guarded if _uses_kernel_meta(node)]
-    assert merged, "no branch merges kernel_meta; the signal cannot reach the audit"
-
-    for node in merged:
-        assert node.orelse, (
-            f"line {node.lineno}: no else branch, so a turn with no prior knowledge "
-            "meta records no memoryRecall at all"
+    assert beside, "kernel_meta is no longer built; this guard is blind"
+    for body in beside:
+        merged = [
+            n
+            for n in body
+            if isinstance(n, ast.Assign)
+            and getattr(n.targets[0], "id", "") == "unified_turn_knowledge_meta"
+            and isinstance(n.value, ast.Call)
+            and getattr(n.value.func, "id", "") == "with_notes"
+            and [getattr(a, "id", "") for a in n.value.args] == ["unified_turn_knowledge_meta", "kernel_meta"]
+        ]
+        assert merged, (
+            "kernel_meta is built but merged only under a condition, or not at all. The empty pack is the "
+            "case carrying the most information and must not be the case that records nothing."
         )
-        assert not isinstance(node.orelse[0], ast.If), (
-            f"line {node.lineno}: the else branch is an elif, so the merge is "
-            "conditional again. The empty pack is the case carrying the most "
-            "information and must not be the case that records nothing."
-        )
+
+    # And a turn with no knowledge meta before it still records the signal.
+    from app.services.unified_turn_knowledge_context import with_notes
+
+    assert with_notes(None, {"memoryRecall": {"ran": True}}) == {"memoryRecall": {"ran": True}}

@@ -1207,10 +1207,9 @@ async def run_unified_turn_shadow(
                     "outcomeBiasInjected": bool(bias),
                     "memoryRecall": memory_recall_signal(cognitive_context),
                 }
-                if isinstance(unified_turn_knowledge_meta, dict):
-                    unified_turn_knowledge_meta = {**unified_turn_knowledge_meta, **kernel_meta}
-                else:
-                    unified_turn_knowledge_meta = kernel_meta
+                from app.services.unified_turn_knowledge_context import with_notes
+
+                unified_turn_knowledge_meta = with_notes(unified_turn_knowledge_meta, kernel_meta)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("unified_turn_kernel_section_merge_failed error=%s", exc)
         if told := told_this_turn(conversation_history):
@@ -1379,9 +1378,9 @@ async def run_unified_turn_shadow(
         "context_size_breakdown": context_size_breakdown,
         "context_real_tokens_total": context_real_tokens_total,
     }
-    from app.services.unified_turn_knowledge_context import without_used_text
+    from app.services.unified_turn_knowledge_context import used_text_of
 
-    unified_turn_knowledge_meta, used_text = without_used_text(unified_turn_knowledge_meta)
+    used_text = used_text_of(unified_turn_knowledge_meta)
     if isinstance(unified_turn_knowledge_meta, dict) and unified_turn_knowledge_meta.get(
         "contextRanking"
     ):
@@ -1397,7 +1396,7 @@ async def run_unified_turn_shadow(
             spoken_mode=spoken_mode,
         )
     if unified_turn_knowledge_meta:
-        breakdown["unifiedTurnKnowledge"] = unified_turn_knowledge_meta
+        breakdown["unifiedTurnKnowledge"] = dict(unified_turn_knowledge_meta)
     for _embed_key in (
         "embed_query_ms",
         "embed_query_method",
